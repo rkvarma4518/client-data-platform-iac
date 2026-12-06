@@ -21,10 +21,6 @@ on:
         description: 'Only print what would be created'
         type: boolean
         default: false
-  push:
-    paths:
-      - 'scripts/databricks_setup.sh'
-      - '.github/workflows/databricks-catalog.yml'
 
 # Required for OIDC
 permissions:
