@@ -19,9 +19,6 @@ permissions:
   id-token: write
   contents: read
 
-env:
-  LOCATION: centralindia
-
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -43,13 +40,6 @@ jobs:
 
       - name: Lint / build Bicep
         run: az bicep build --file infra/main.bicep
-
-      - name: Ensure resource group exists
-        run: |
-          az group create \
-            --name "$RESOURCE_GROUP" \
-            --location "$LOCATION" \
-            --output none
 
       - name: What-if
         run: |
