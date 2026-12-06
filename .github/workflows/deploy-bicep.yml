@@ -2,7 +2,7 @@ name: Deploy Bicep
 
 on:
   push:
-    branches: [main]
+    branches: [dev]
     paths:
       - 'infra/**'
       - '.github/workflows/deploy-bicep.yml'
