@@ -45,7 +45,7 @@ jobs:
         run: |
           az deployment group what-if \
             --resource-group "$RESOURCE_GROUP" \
-            --parameters infra/parameters/${ENV_NAME}.bicepparam
+            --parameters infra/parameters/main.bicepparam
 
       - name: Deploy
         if: github.event_name != 'pull_request'
