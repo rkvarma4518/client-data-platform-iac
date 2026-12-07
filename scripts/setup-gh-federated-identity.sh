@@ -2,7 +2,7 @@
 
 # chmod +x scripts/setup-gh-federated-identity.sh
 # ./scripts/setup-gh-federated-identity.sh \
-#   --app-name        sandbox-sp4 \
+#   --app-name        sandbox-sp3 \
 #   --resource-group  azure-devops \
 #   --gh-org          rkvarma4518 \
 #   --gh-repo         client-data-platform-iac \
