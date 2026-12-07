@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
 # chmod +x scripts/setup-gh-federated-identity.sh
-# ./scripts/setup-gh-federated-identity.sh \
-#   --app-name        sandbox-sp3 \
+# ./setup-gh-federated-identity.sh \
+#   --app-name        sandbox-sp5 \
 #   --resource-group  azure-devops \
 #   --gh-org          rkvarma4518 \
 #   --gh-repo         client-data-platform-iac \

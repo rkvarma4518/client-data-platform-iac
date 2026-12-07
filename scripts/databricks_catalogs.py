@@ -26,6 +26,9 @@ accounts = outputs["storageAccounts"]["value"]
 
 w = WorkspaceClient()
 
+me = w.current_user.me()
+print("running as:", me.user_name, "| display:", me.display_name)
+
 
 def retry(fn, attempts=6, delay=30):
     """RBAC role assignments can take a few minutes to propagate."""
@@ -78,25 +81,37 @@ for item in accounts:
         w.catalogs.create(name=catalog, storage_root=url, comment=f"Catalog for {client} ({env})")
         print(f"created catalog: {catalog}")
 
-    full_schema = f"{catalog}.{schema}"
+    full_schema = f"{catalog}.{client}"
     try:
         w.schemas.get(full_schema)
         print(f"schema exists: {full_schema}")
     except NotFound:
         # schema storage = folder inside the same client container
-        w.schemas.create(name=schema, catalog_name=catalog, storage_root=f"{url}{schema}/")
-        print(f"created schema: {full_schema} -> {url}{schema}/")
+        w.schemas.create(name=client, catalog_name=catalog, storage_root=f"{url}{client}/")
+        print(f"created schema: {full_schema} -> {url}{client}/")
 
 
 print("workspace host:", w.config.host)
 print("metastore id:", w.metastores.current().metastore_id)
 print("running as:", w.current_user.me().user_name)
 
+print("")
 
-print("--- catalogs visible to the service principal ---")
+print("--- catalogs and schemas visible to the service principal ---")
 for c in w.catalogs.list():
-    print(c.name, "| owner:", c.owner, "| storage_root:", c.storage_root)
+    print(f"{c.name} | owner: {c.owner} | storage_root: {c.storage_root}")
+    try:
+        for s in w.schemas.list(catalog_name=c.name):
+            if s.name == "information_schema":
+                continue
+            print(f"    {c.name}.{s.name} | owner: {s.owner} | storage_root: {s.storage_root}")
+    except Exception as e:
+        print(f"    could not list schemas: {e}")
+    print("")
+
+print("")
 print("--- external locations ---")
 for e in w.external_locations.list():
-    print(e.name, "|", e.url)
-    # Nago728213
+    print(e.name, "|", e.url, "| owner:", e.owner)
+
+        # Nago728213
