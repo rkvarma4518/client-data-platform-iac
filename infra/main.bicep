@@ -6,7 +6,7 @@ param namePrefix string
 @description('Environment, e.g. dev | test | prod')
 param env string
 
-@description('List of client names. Each gets its own storage account, container and managed identity.')
+@description('List of client names. Each gets its own storage account, container and Databricks access connector.')
 param clients array
 
 param location string = resourceGroup().location
@@ -31,6 +31,5 @@ output clients array = [for (client, i) in clients: {
   client: client
   storageAccountName: clientResources[i].outputs.storageAccountName
   containerName: clientResources[i].outputs.containerName
-//   identityName: clientResources[i].outputs.identityName
-//   identityClientId: clientResources[i].outputs.identityClientId
+  accessConnectorId: clientResources[i].outputs.accessConnectorId
 }]
