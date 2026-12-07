@@ -86,3 +86,8 @@ for item in accounts:
         # schema storage = folder inside the same client container
         w.schemas.create(name=schema, catalog_name=catalog, storage_root=f"{url}{schema}/")
         print(f"created schema: {full_schema} -> {url}{schema}/")
+
+
+print("workspace host:", w.config.host)
+print("metastore id:", w.metastores.current().metastore_id)
+print("running as:", w.current_user.me().user_name)
