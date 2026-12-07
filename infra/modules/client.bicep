@@ -15,20 +15,20 @@ param tags object = {}
 // Storage accounts: 3-24 chars, lowercase letters + digits only (no "_" or "-")
 // Containers: lowercase letters, digits, hyphens only (no "_")
 // Managed identity: "_" is allowed, so the exact pattern is used
-var identityName = '${namePrefix}_${clientName}_uami_${env}'
+// var identityName = '${namePrefix}_${clientName}_uami_${env}'
 var storageAccountName = take(toLower(replace(replace('${namePrefix}${clientName}st${env}', '_', ''), '-', '')), 24)
 var accessConnectorName = '${namePrefix}_${clientName}_dbac_${env}'
 var containerName = toLower(replace('${namePrefix}_${clientName}_container_${env}', '_', '-'))
 
 // Built-in role: Storage Blob Data Contributor
-var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
+// var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 
 // ---------- User-assigned managed identity ----------
-resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
-  name: identityName
-  location: location
-  tags: tags
-}
+// resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+//   name: identityName
+//   location: location
+//   tags: tags
+// }
 
 // ---------- Databricks access connector (uses the identity above; referenced by the Unity Catalog storage credential) ----------
 resource accessConnector 'Microsoft.Databricks/accessConnectors@2024-05-01' = {
@@ -36,10 +36,7 @@ resource accessConnector 'Microsoft.Databricks/accessConnectors@2024-05-01' = {
   location: location
   tags: tags
   identity: {
-    type: 'UserAssigned'
-    userAssignedIdentities: {
-      '${identity.id}': {}
-    }
+    type: 'SystemAssigned'
   }
   properties: {}
 }
@@ -54,6 +51,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
     name: 'Standard_LRS'
   }
   properties: {
+    isHnsEnabled: true // ADLS Gen2, required by Databricks Unity Catalog
     minimumTlsVersion: 'TLS1_2'
     allowBlobPublicAccess: false
     supportsHttpsTrafficOnly: true
@@ -76,20 +74,20 @@ resource container 'Microsoft.Storage/storageAccounts/blobServices/containers@20
 }
 
 // ---------- RBAC: identity -> container (scoped to the container only) ----------
-resource containerRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(container.id, identity.id, storageBlobDataContributorRoleId)
-  scope: container
-  properties: {
-    principalId: identity.properties.principalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataContributorRoleId)
-  }
-}
+// resource containerRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+//   name: guid(container.id, identity.id, storageBlobDataContributorRoleId)
+//   scope: container
+//   properties: {
+//     principalId: identity.properties.principalId
+//     principalType: 'ServicePrincipal'
+//     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataContributorRoleId)
+//   }
+// }
 
 output clientName string = clientName
 output storageAccountName string = storage.name
 output containerName string = container.name
-output identityName string = identity.name
+// output identityName string = identity.name
 output accessConnectorId string = accessConnector.id
-output identityClientId string = identity.properties.clientId
-output identityPrincipalId string = identity.properties.principalId
+// output identityClientId string = identity.properties.clientId
+// output identityPrincipalId string = identity.properties.principalId
