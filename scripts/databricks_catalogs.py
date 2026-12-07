@@ -91,3 +91,12 @@ for item in accounts:
 print("workspace host:", w.config.host)
 print("metastore id:", w.metastores.current().metastore_id)
 print("running as:", w.current_user.me().user_name)
+
+
+print("--- catalogs visible to the service principal ---")
+for c in w.catalogs.list():
+    print(c.name, "| owner:", c.owner, "| storage_root:", c.storage_root)
+print("--- external locations ---")
+for e in w.external_locations.list():
+    print(e.name, "|", e.url)
+    # Nago728213
