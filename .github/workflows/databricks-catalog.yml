@@ -5,7 +5,7 @@ on:
   workflow_run:
     workflows: ['Deploy Bicep']
     types: [completed]
-    branches: [dev]
+    branches: [main]
   workflow_dispatch:
     inputs:
       environment:
@@ -56,9 +56,9 @@ jobs:
       - name: Azure login (OIDC, read-only lookups)
         uses: azure/login@v2
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       - name: Install Databricks CLI
         uses: databricks/setup-cli@main
@@ -67,8 +67,5 @@ jobs:
         env:
           CLIENT_FILTER: ${{ github.event.inputs.client }}
           DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
-          # Databricks service principal (OAuth M2M) that owns the CREATE CATALOG etc. privileges
-          DATABRICKS_AUTH_TYPE: oauth-m2m
-          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
-          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+          DATABRICKS_AUTH_TYPE: azure-cli   # uses the OIDC login from the Azure login step
         run: bash scripts/databricks_setup.sh
