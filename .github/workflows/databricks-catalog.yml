@@ -62,8 +62,6 @@ jobs:
         env:
           CLIENT_FILTER: ${{ github.event.inputs.client }}
           DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
-          # Databricks service principal (OAuth M2M) that owns the CREATE CATALOG etc. privileges
-          DATABRICKS_AUTH_TYPE: oauth-m2m
-          DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
-          DATABRICKS_CLIENT_SECRET: ${{ vars.DATABRICKS_CLIENT_SECRET }}
+          DATABRICKS_AUTH_TYPE: azure-cli   # uses the OIDC login from the Azure login step
         run: bash scripts/databricks_setup.sh
+   

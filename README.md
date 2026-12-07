@@ -26,3 +26,9 @@ One-time Databricks prerequisites
 1. Create a Databricks service principal, generate an OAuth secret, and store `DATABRICKS_CLIENT_ID` / `DATABRICKS_CLIENT_SECRET` as GitHub environment secrets.
 2. Grant it on the metastore: `CREATE STORAGE CREDENTIAL`, `CREATE EXTERNAL LOCATION`, `CREATE CATALOG`.
 3. Set the GitHub environment variable `DATABRICKS_HOST` (workspace URL).
+
+
+
+GRANT CREATE STORAGE CREDENTIAL ON METASTORE TO `<AZURE_CLIENT_ID>`;
+GRANT CREATE EXTERNAL LOCATION  ON METASTORE TO `<AZURE_CLIENT_ID>`;
+GRANT CREATE CATALOG            ON METASTORE TO `<AZURE_CLIENT_ID>`;
