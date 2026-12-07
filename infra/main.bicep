@@ -1,65 +1,54 @@
 targetScope = 'resourceGroup'
 
-@description('Prefix used in all resource names')
+@description('Environment short name, e.g. dev')
+param environment string
+
+@description('Prefix for resource names (lowercase letters/numbers)')
 param namePrefix string
-
-@description('Environment, e.g. dev | test | prod')
-param env string
-
-@description('List of client names. Each gets its own storage account and container.')
-param clients array
 
 param location string = resourceGroup().location
 
-var tags = {
-  environment: env
-  managedBy: 'bicep'
-}
+@description('One storage account + one container is created per client')
+param clients array
 
-// ---------- Naming (must match scripts/names.sh) ----------
-var identityName = '${namePrefix}_uami_${env}'
-var accessConnectorName = '${namePrefix}_dbac_${env}'
+param skuName string = 'Standard_LRS'
 
-// ---------- ONE shared user-assigned managed identity for all storage accounts ----------
-resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
-  name: identityName
+// ---- Shared identity + access connector (used by ALL storage accounts) ----
+resource uami 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: 'id-${namePrefix}-${environment}-dbx'
   location: location
-  tags: tags
 }
 
-// ---------- ONE shared Databricks access connector (uses the identity above) ----------
 resource accessConnector 'Microsoft.Databricks/accessConnectors@2024-05-01' = {
-  name: accessConnectorName
+  name: 'dbac-${namePrefix}-${environment}'
   location: location
-  tags: tags
   identity: {
     type: 'UserAssigned'
     userAssignedIdentities: {
-      '${identity.id}': {}
+      '${uami.id}': {}
     }
   }
   properties: {}
 }
 
-// ---------- Per-client storage ----------
-module clientResources 'modules/client.bicep' = [for client in clients: {
-  name: 'client-${client}-${env}'
+// ---- Storage account + container per client ----
+module storage 'modules/storage.bicep' = [for client in clients: {
+  name: 'stg-${client}'
   params: {
-    namePrefix: namePrefix
-    clientName: client
-    env: env
     location: location
-    tags: tags
-    identityName: identity.name
-    identityPrincipalId: identity.properties.principalId
+    // 3-24 chars, lowercase alphanumeric only
+    storageAccountName: take(toLower('${namePrefix}${replace(client, '-', '')}${environment}'), 24)
+    containerName: toLower(client)
+    skuName: skuName
+    identityPrincipalId: uami.properties.principalId
   }
 }]
 
-output identityName string = identity.name
-output identityClientId string = identity.properties.clientId
+output identityId string = uami.id
+output identityClientId string = uami.properties.clientId
 output accessConnectorId string = accessConnector.id
-output clients array = [for (client, i) in clients: {
+output storageAccounts array = [for (client, i) in clients: {
   client: client
-  storageAccountName: clientResources[i].outputs.storageAccountName
-  containerName: clientResources[i].outputs.containerName
+  storageAccount: storage[i].outputs.storageAccountName
+  container: storage[i].outputs.containerName
 }]
