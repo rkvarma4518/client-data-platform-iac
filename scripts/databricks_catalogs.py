@@ -2,7 +2,8 @@
    - one shared storage credential (access connector + user-assigned identity)
    - an external location
    - a catalog (managed location = that container)
-   - schemas inside the catalog
+   - ONE schema inside the catalog, with its managed location in that container
+All catalogs live in the single Databricks workspace/metastore you point DATABRICKS_HOST at.
 """
 import json
 import os
@@ -14,7 +15,7 @@ from databricks.sdk.errors import NotFound, ResourceAlreadyExists
 from databricks.sdk.service.catalog import AzureManagedIdentityRequest
 
 env = os.environ.get("ENVIRONMENT", "dev")
-schemas = [s.strip() for s in (os.environ.get("DATABRICKS_SCHEMAS") or "bronze,silver,gold").split(",") if s.strip()]
+schema = (os.environ.get("DATABRICKS_SCHEMA") or "data").strip()
 
 with open(sys.argv[1]) as f:
     outputs = json.load(f)
@@ -77,10 +78,11 @@ for item in accounts:
         w.catalogs.create(name=catalog, storage_root=url, comment=f"Catalog for {client} ({env})")
         print(f"created catalog: {catalog}")
 
-    for schema in schemas:
-        try:
-            w.schemas.get(f"{catalog}.{schema}")
-            print(f"  schema exists: {catalog}.{schema}")
-        except NotFound:
-            w.schemas.create(name=schema, catalog_name=catalog)
-            print(f"  created schema: {catalog}.{schema}")
+    full_schema = f"{catalog}.{schema}"
+    try:
+        w.schemas.get(full_schema)
+        print(f"schema exists: {full_schema}")
+    except NotFound:
+        # schema storage = folder inside the same client container
+        w.schemas.create(name=schema, catalog_name=catalog, storage_root=f"{url}{schema}/")
+        print(f"created schema: {full_schema} -> {url}{schema}/")

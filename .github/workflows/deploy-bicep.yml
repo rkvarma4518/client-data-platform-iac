@@ -2,7 +2,7 @@ name: Deploy Storage
 
 on:
   push:
-    branches: [main]
+    branches: [dev]
     paths:
       - 'infra/**'
       - '.github/workflows/deploy-storage.yml'
