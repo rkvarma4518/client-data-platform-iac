@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds resource names using the same rules as infra/main.bicep and infra/modules/client.bicep
+# Builds resource names using the same rules as infra/modules/client.bicep
 #
 # Usage:
 #   ./scripts/names.sh <name_prefix> <client_name> <env>
@@ -18,11 +18,11 @@ NAME_PREFIX="$1"
 CLIENT_NAME="$2"
 ENV_NAME="$3"
 
-# var identityName = '${namePrefix}_uami_${env}'   (ONE shared identity, see infra/main.bicep)
-IDENTITY_NAME="${NAME_PREFIX}_uami_${ENV_NAME}"
+# var identityName = '${namePrefix}_${clientName}_uami_${env}'
+IDENTITY_NAME="${NAME_PREFIX}_${CLIENT_NAME}_uami_${ENV_NAME}"
 
-# var accessConnectorName = '${namePrefix}_dbac_${env}'   (ONE shared connector, see infra/main.bicep)
-ACCESS_CONNECTOR_NAME="${NAME_PREFIX}_dbac_${ENV_NAME}"
+# var accessConnectorName = '${namePrefix}_${clientName}_dbac_${env}'
+ACCESS_CONNECTOR_NAME="${NAME_PREFIX}_${CLIENT_NAME}_dbac_${ENV_NAME}"
 
 # var storageAccountName = take(toLower(replace(replace('${namePrefix}${clientName}st${env}', '_', ''), '-', '')), 24)
 STORAGE_ACCOUNT_NAME="$(printf '%s' "${NAME_PREFIX}${CLIENT_NAME}st${ENV_NAME}" \

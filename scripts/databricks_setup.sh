@@ -2,7 +2,7 @@
 # Idempotent Unity Catalog setup for client storage accounts.
 #
 # For every storage account in RESOURCE_GROUP tagged client=<name> and environment=<ENV_NAME>:
-#   1. ONE shared storage credential (single access connector + single user-assigned managed identity)
+#   1. storage credential  (Databricks access connector + user-assigned managed identity)
 #   2. one external location per blob container
 #   3. one catalog per storage account   (MANAGED LOCATION on the first container)
 #   4. one schema per container          (MANAGED LOCATION on that container)
@@ -12,7 +12,7 @@
 # Auth (Databricks): DATABRICKS_CLIENT_ID + DATABRICKS_CLIENT_SECRET (service principal), or az login
 # Optional:          DRY_RUN=true   (print what would be created, change nothing)
 #                    CLIENT_FILTER  (only process this client)
-# Requires: az CLI (logged in), databricks CLI (>= 0.230), jq
+# Requires: az CLI (logged in), databricks CLI (>= 0.230)
 
 set -euo pipefail
 
@@ -69,21 +69,7 @@ ensure_storage_credential() { # name connector_id identity_id
 
 ensure_external_location() { # name url credential
   if exists databricks external-locations get "$1"; then
-    local current
-    current="$(databricks external-locations get "$1" -o json | jq -r '.credential_name // ""')"
-    if [[ "$current" != "$3" ]]; then
-      # migrate locations created earlier with a per-client credential to the shared one
-      if [[ "$DRY_RUN" == "true" ]]; then
-        log "  [dry-run] would repoint external location $1 from '$current' to '$3'"
-      elif databricks external-locations update "$1" --json "{\"credential_name\":\"$3\"}" >/dev/null; then
-        log "  repointed external location $1 to credential $3"
-      else
-        log "  WARNING: could not repoint external location $1 to $3 (left unchanged)"
-      fi
-    else
-      log "  skip external location $1 (exists)"
-    fi
-    SKIPPED=$((SKIPPED + 1))
+    log "  skip external location $1 (exists)"; SKIPPED=$((SKIPPED + 1))
   else
     create "external location $1 -> $2" databricks external-locations create --json \
       "{\"name\":\"$1\",\"url\":\"$2\",\"credential_name\":\"$3\"}"
@@ -118,23 +104,22 @@ if [[ -z "$ACCOUNTS" ]]; then
   exit 0
 fi
 
-# ---- shared identity / connector / credential (created once for all clients)
-# shellcheck disable=SC1091
-source "$SCRIPT_DIR/names.sh" "$NAME_PREFIX" "shared" "$ENV_NAME"
-CONNECTOR_ID="$(az resource show -g "$RESOURCE_GROUP" \
-  --resource-type Microsoft.Databricks/accessConnectors -n "$ACCESS_CONNECTOR_NAME" --query id -o tsv)"
-IDENTITY_ID="$(az identity show -g "$RESOURCE_GROUP" -n "$IDENTITY_NAME" --query id -o tsv)"
-CREDENTIAL="$(sanitize "${NAME_PREFIX}_cred_${ENV_NAME}")"
-log "Shared identity: $IDENTITY_NAME  connector: $ACCESS_CONNECTOR_NAME  credential: $CREDENTIAL"
-ensure_storage_credential "$CREDENTIAL" "$CONNECTOR_ID" "$IDENTITY_ID"
-
 while IFS=$'\t' read -r STORAGE CLIENT; do
   [[ -z "$STORAGE" ]] && continue
   if [[ -n "$CLIENT_FILTER" && "$CLIENT" != "$CLIENT_FILTER" ]]; then continue; fi
 
   log "=== client: $CLIENT  storage: $STORAGE"
 
+  # same naming rules as the Bicep module (IDENTITY_NAME, ACCESS_CONNECTOR_NAME, ...)
+  # shellcheck disable=SC1091
+  source "$SCRIPT_DIR/names.sh" "$NAME_PREFIX" "$CLIENT" "$ENV_NAME"
+
+  CONNECTOR_ID="$(az resource show -g "$RESOURCE_GROUP" \
+    --resource-type Microsoft.Databricks/accessConnectors -n "$ACCESS_CONNECTOR_NAME" --query id -o tsv)"
+  IDENTITY_ID="$(az identity show -g "$RESOURCE_GROUP" -n "$IDENTITY_NAME" --query id -o tsv)"
+
   CATALOG="$(sanitize "${NAME_PREFIX}_${CLIENT}_${ENV_NAME}")"
+  CREDENTIAL="$(sanitize "${NAME_PREFIX}_${CLIENT}_cred_${ENV_NAME}")"
 
   # management-plane listing, so no blob data-plane permission is needed
   CONTAINERS="$(az storage container-rm list --storage-account "$STORAGE" -g "$RESOURCE_GROUP" \
@@ -143,17 +128,20 @@ while IFS=$'\t' read -r STORAGE CLIENT; do
     log "  no containers in $STORAGE, skipping"; continue
   fi
 
-  # external location per container
+  # 1. storage credential
+  ensure_storage_credential "$CREDENTIAL" "$CONNECTOR_ID" "$IDENTITY_ID"
+
+  # 2. external location per container
   while read -r CONTAINER; do
     SCHEMA="$(sanitize "$CONTAINER")"
     ensure_external_location "${SCHEMA}_loc" "abfss://${CONTAINER}@${STORAGE}.dfs.core.windows.net/" "$CREDENTIAL"
   done <<<"$CONTAINERS"
 
-  # catalog (managed location on the first container)
+  # 3. catalog (managed location on the first container)
   ROOT_CONTAINER="$(head -n1 <<<"$CONTAINERS")"
   ensure_catalog "$CATALOG" "abfss://${ROOT_CONTAINER}@${STORAGE}.dfs.core.windows.net/__catalog__"
 
-  # schema per container
+  # 4. schema per container
   while read -r CONTAINER; do
     SCHEMA="$(sanitize "$CONTAINER")"
     ensure_schema "$CATALOG" "$SCHEMA" "abfss://${CONTAINER}@${STORAGE}.dfs.core.windows.net/schemas/${SCHEMA}"
