@@ -2,10 +2,13 @@ name: Deploy Bicep
 
 on:
   push:
-    branches: [dev]
+    branches: [main]
     paths:
       - 'infra/**'
       - '.github/workflows/deploy-bicep.yml'
+  pull_request:
+    paths:
+      - 'infra/**'
   workflow_dispatch:
     inputs:
       environment:
@@ -19,6 +22,9 @@ permissions:
   id-token: write
   contents: read
 
+env:
+  LOCATION: centralindia
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -26,7 +32,7 @@ jobs:
     environment: ${{ github.event.inputs.environment || 'dev' }}
     env:
       ENV_NAME: ${{ github.event.inputs.environment || 'dev' }}
-      RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
+      RESOURCE_GROUP: myorg-${{ github.event.inputs.environment || 'dev' }}-rg
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,18 +40,25 @@ jobs:
       - name: Azure login (OIDC)
         uses: azure/login@v2
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Lint / build Bicep
         run: az bicep build --file infra/main.bicep
+
+      - name: Ensure resource group exists
+        run: |
+          az group create \
+            --name "$RESOURCE_GROUP" \
+            --location "$LOCATION" \
+            --output none
 
       - name: What-if
         run: |
           az deployment group what-if \
             --resource-group "$RESOURCE_GROUP" \
-            --parameters infra/parameters/main.bicepparam
+            --parameters infra/parameters/${ENV_NAME}.bicepparam
 
       - name: Deploy
         if: github.event_name != 'pull_request'
@@ -53,5 +66,5 @@ jobs:
           az deployment group create \
             --name "deploy-${{ github.run_number }}" \
             --resource-group "$RESOURCE_GROUP" \
-            --parameters infra/parameters/main.bicepparam \
+            --parameters infra/parameters/${ENV_NAME}.bicepparam \
             --output table

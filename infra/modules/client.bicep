@@ -7,30 +7,23 @@ param clientName string
 @description('Environment, e.g. dev | test | prod')
 param env string
 
+@description('Name of the shared user-assigned managed identity (deployed in main.bicep)')
+param identityName string
+
+@description('Principal ID of the shared user-assigned managed identity')
+param identityPrincipalId string
+
 param location string = resourceGroup().location
 param tags object = {}
 
 // ---------- Naming ----------
-// Target pattern: {name_prefix}_resourcename_{env}
-// Storage accounts: 3-24 chars, lowercase letters + digits only (no "_" or "-")
-// Containers: lowercase letters, digits, hyphens only (no "_")
+// Storage accounts: 3-24 chars, lowercase letters + digits only
+// Containers: lowercase letters, digits, hyphens only
 var storageAccountName = take(toLower(replace(replace('${namePrefix}${clientName}st${env}', '_', ''), '-', '')), 24)
-var accessConnectorName = '${namePrefix}_${clientName}_dbac_${env}'
 var containerName = toLower(replace('${namePrefix}_${clientName}_container_${env}', '_', '-'))
 
 // Built-in role: Storage Blob Data Contributor
 var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
-
-// ---------- Databricks access connector (system-assigned identity; referenced by the Unity Catalog storage credential) ----------
-resource accessConnector 'Microsoft.Databricks/accessConnectors@2024-05-01' = {
-  name: accessConnectorName
-  location: location
-  tags: tags
-  identity: {
-    type: 'SystemAssigned'
-  }
-  properties: {}
-}
 
 // ---------- Storage account ----------
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
@@ -42,7 +35,6 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
     name: 'Standard_LRS'
   }
   properties: {
-    isHnsEnabled: true // ADLS Gen2, required by Databricks Unity Catalog
     minimumTlsVersion: 'TLS1_2'
     allowBlobPublicAccess: false
     supportsHttpsTrafficOnly: true
@@ -64,14 +56,13 @@ resource container 'Microsoft.Storage/storageAccounts/blobServices/containers@20
   }
 }
 
-// ---------- RBAC: access connector identity -> container (scoped to the container only) ----------
-// Without this role Databricks cannot read/write the container, and creating the external location fails.
-// The deploy identity needs "Role Based Access Control Administrator" on the resource group.
+// ---------- RBAC: shared identity -> this client's container only ----------
+// Name uses only deploy-time-known values (identityName, not principalId) so it is valid at deployment start.
 resource containerRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(container.id, accessConnector.id, storageBlobDataContributorRoleId)
+  name: guid(container.id, identityName, storageBlobDataContributorRoleId)
   scope: container
   properties: {
-    principalId: accessConnector.identity.principalId
+    principalId: identityPrincipalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataContributorRoleId)
   }
@@ -80,5 +71,3 @@ resource containerRbac 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 output clientName string = clientName
 output storageAccountName string = storage.name
 output containerName string = container.name
-output accessConnectorId string = accessConnector.id
-output accessConnectorPrincipalId string = accessConnector.identity.principalId

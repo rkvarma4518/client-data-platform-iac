@@ -1,41 +1,33 @@
-# client-data-platform-iac
+# client-storage-iac
 
-Per-client storage account + container + Databricks access connector (system-assigned identity with Storage Blob Data Contributor on the container), deployed with Bicep via GitHub Actions (OIDC). A second workflow registers each client's storage in Databricks Unity Catalog.
+Per-client storage account + container, all accessed through ONE shared user-assigned managed identity (Storage Blob Data Contributor on each container) and ONE shared Databricks access connector, deployed with Bicep via GitHub Actions (OIDC).
 
 ## Structure
-- `.github/workflows/deploy-bicep.yml` – deploys the infrastructure
-- `.github/workflows/databricks-catalog.yml` – creates Databricks catalogs/schemas (runs after the deploy)
-- `infra/main.bicep` – entry point, loops over clients
-- `infra/modules/client.bicep` – per-client resources
-- `infra/parameters/main.bicepparam` – prefix, env, client list
-- `scripts/names.sh` – naming rules (mirrors the Bicep)
-- `scripts/databricks_setup.sh` – idempotent Unity Catalog setup
-- `scripts/setup-gh-federated-identity.sh` – one-time Entra app + OIDC + roles
-- `scripts/create-databricks-workspace.sh` – optional temporary workspace
+- `.github/workflows/deploy-bicep.yml` – CI/CD pipeline
+- `infra/main.bicep` – entry point: shared identity + shared access connector, loops over clients
+- `infra/modules/client.bicep` – per-client storage account, container and RBAC for the shared identity
+- `infra/parameters/<env>.bicepparam` – prefix, env, client list
 
 ## Add a client
-Add the name to `clients` in `infra/parameters/main.bicepparam` and push to `dev`.
+Add the name to `clients` in `infra/parameters/<env>.bicepparam` and push to `main`.
 
-## What gets created per client
-| Azure | Databricks |
+## Databricks Unity Catalog (`scripts/databricks_setup.sh`)
+Idempotent: every object is looked up first and only created if missing.
+
+| Per client | Object |
 |---|---|
-| Storage account `{prefix}{client}st{env}` (HNS enabled) | Catalog `{prefix}_{client}_{env}` (managed location: first container, `/__catalog__`) |
-| Container `{prefix}-{client}-container-{env}` | External location + schema per container (`/schemas/<schema>`) |
-| Access connector `{prefix}_{client}_dbac_{env}` | Storage credential `{prefix}_{client}_cred_{env}` |
-| Role: Storage Blob Data Contributor, connector identity -> container | |
+| storage account | catalog `{prefix}_{client}_{env}` (managed location = first container, `/__catalog__`) |
+| shared (once) | storage credential `{prefix}_cred_{env}` (the single access connector + single managed identity: `{prefix}_dbac_{env}`, `{prefix}_uami_{env}`) |
+| each container | external location + schema (managed location = `/schemas/<schema>` in that container) |
 
-## One-time prerequisites
-**Azure OIDC app** (run once per environment with the same `--app-name`): `scripts/setup-gh-federated-identity.sh` gives it Contributor and a restricted Role Based Access Control Administrator on the resource group.
+Workflow: `.github/workflows/databricks-catalog.yml` (runs after `Deploy Bicep`, or manually; supports `dry_run` and a single `client`).
 
-**Databricks** (Azure login is used, no Databricks secret needed):
-1. Add the same Entra app to the workspace as a service principal and make it a workspace admin (Settings > Identity and access).
-2. Set the GitHub environment variable `DATABRICKS_HOST` (workspace URL, no trailing slash).
+One-time Databricks prerequisites
+1. Create a Databricks service principal, generate an OAuth secret, and store `DATABRICKS_CLIENT_ID` / `DATABRICKS_CLIENT_SECRET` as GitHub environment secrets.
+2. Grant it on the metastore: `CREATE STORAGE CREDENTIAL`, `CREATE EXTERNAL LOCATION`, `CREATE CATALOG`.
+3. Set the GitHub environment variable `DATABRICKS_HOST` (workspace URL).
 
-**GitHub environment variables** (per environment): `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `RESOURCE_GROUP`, `DATABRICKS_HOST`.
-
-## Troubleshooting
-- *Credential created with an old connector*: `databricks storage-credentials delete <name> --force`, then re-run the Databricks workflow.
-- *External location permission errors right after a deploy*: the role assignment can take a few minutes; the script retries automatically.
+Migration note: old per-client identities/connectors (`{prefix}_{client}_uami_{env}`, `{prefix}_{client}_dbac_{env}`) are not deleted by the incremental deployment; existing external locations are repointed to the shared credential automatically. Delete the old resources/credentials manually once verified.
 
 
 
