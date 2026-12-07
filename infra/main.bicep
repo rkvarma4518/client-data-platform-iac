@@ -31,6 +31,6 @@ output clients array = [for (client, i) in clients: {
   client: client
   storageAccountName: clientResources[i].outputs.storageAccountName
   containerName: clientResources[i].outputs.containerName
-  identityName: clientResources[i].outputs.identityName
-  identityClientId: clientResources[i].outputs.identityClientId
+//   identityName: clientResources[i].outputs.identityName
+//   identityClientId: clientResources[i].outputs.identityClientId
 }]
