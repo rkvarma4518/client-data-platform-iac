@@ -114,4 +114,4 @@ print("--- external locations ---")
 for e in w.external_locations.list():
     print(e.name, "|", e.url, "| owner:", e.owner)
 
-        # Nago728213
+        # Rana8781

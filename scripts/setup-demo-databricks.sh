@@ -5,7 +5,7 @@
 # chmod +x setup-demo-databricks.sh
 # ./setup-demo-databricks.sh \
 #   --name            myorg-dbx-dev \
-#   --resource-group  azure-devops \
+#   --resource-group  demo \
 #   --location        eastus \
 #   [--sku            premium]      # premium (default) | trial | standard
 
