@@ -45,10 +45,8 @@ jobs:
             --query properties.outputs \
             --output json > outputs.json
 
-      - name: Create storage credential, external locations, catalogs, one schema each
+      - name: Create per-client storage credential, external locations, catalog and one schema per container
         env:
           DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
           DATABRICKS_AUTH_TYPE: azure-cli      # uses the OIDC login above, no secret needed
-          DATABRICKS_SCHEMA: ${{ vars.DATABRICKS_SCHEMA }}   # optional, default: data
-          ENVIRONMENT: dev
         run: python scripts/databricks_catalogs.py outputs.json

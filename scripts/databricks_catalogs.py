@@ -1,12 +1,15 @@
-"""Idempotently create, per client storage account:
-   - one shared storage credential (access connector + user-assigned identity)
-   - an external location
-   - a catalog (managed location = that container)
-   - ONE schema inside the catalog, with its managed location in that container
+"""Idempotently create, for EACH client (all names come from the Bicep outputs / infra/naming.json):
+
+   - a storage credential   (that client's own access connector + user-assigned identity)
+   - one external location  per container
+   - a catalog              (managed location = first container of the client's storage account)
+   - one schema per container, named after the container, with its managed location
+     in that container:  abfss://<container>@<storage>.dfs.core.windows.net/<schema>/
+
+Re-running is safe: anything that already exists is left alone.
 All catalogs live in the single Databricks workspace/metastore you point DATABRICKS_HOST at.
 """
 import json
-import os
 import sys
 import time
 
@@ -14,15 +17,10 @@ from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import NotFound, ResourceAlreadyExists
 from databricks.sdk.service.catalog import AzureManagedIdentityRequest
 
-env = os.environ.get("ENVIRONMENT", "dev")
-schema = (os.environ.get("DATABRICKS_SCHEMA") or "data").strip()
-
 with open(sys.argv[1]) as f:
     outputs = json.load(f)
 
-access_connector_id = outputs["accessConnectorId"]["value"]
-identity_id = outputs["identityId"]["value"]
-accounts = outputs["storageAccounts"]["value"]
+clients = outputs["clients"]["value"]
 
 w = WorkspaceClient()
 
@@ -44,58 +42,71 @@ def retry(fn, attempts=6, delay=30):
             time.sleep(delay)
 
 
-# 1. One storage credential shared by all storage accounts
-cred_name = f"sc-{env}-shared"
-try:
-    w.storage_credentials.get(cred_name)
-    print(f"storage credential exists: {cred_name}")
-except NotFound:
-    w.storage_credentials.create(
-        name=cred_name,
-        azure_managed_identity=AzureManagedIdentityRequest(
-            access_connector_id=access_connector_id,
-            managed_identity_id=identity_id,
-        ),
-        comment="Shared credential: one access connector + one user-assigned identity",
-    )
-    print(f"created storage credential: {cred_name}")
-
-# 2. Per client: external location, catalog, schemas
-for item in accounts:
+for item in clients:
     client = item["client"]
-    url = f"abfss://{item['container']}@{item['storageAccount']}.dfs.core.windows.net/"
-    loc_name = f"el_{client.replace('-', '_')}_{env}"
-    catalog = f"{client.replace('-', '_')}_{env}"
+    storage = item["storageAccount"]
+    cred_name = item["storageCredential"]
+    catalog = item["catalog"]
+    containers = item["containers"]
 
+    def url_of(container):
+        return f"abfss://{container}@{storage}.dfs.core.windows.net/"
+
+    print(f"\n=== client: {client} | storage: {storage} | catalog: {catalog} ===")
+
+    # 1. Storage credential - one per client (isolation)
     try:
-        w.external_locations.get(loc_name)
-        print(f"external location exists: {loc_name}")
+        w.storage_credentials.get(cred_name)
+        print(f"storage credential exists: {cred_name}")
     except NotFound:
-        retry(lambda: w.external_locations.create(name=loc_name, url=url, credential_name=cred_name))
-        print(f"created external location: {loc_name} -> {url}")
+        retry(lambda: w.storage_credentials.create(
+            name=cred_name,
+            azure_managed_identity=AzureManagedIdentityRequest(
+                access_connector_id=item["accessConnectorId"],
+                managed_identity_id=item["uamiId"],
+            ),
+            comment=f"{client}: dedicated access connector + user-assigned identity",
+        ))
+        print(f"created storage credential: {cred_name}")
 
+    # 2. External location - one per container
+    for c in containers:
+        loc_name, url = c["externalLocation"], url_of(c["container"])
+        try:
+            w.external_locations.get(loc_name)
+            print(f"external location exists: {loc_name}")
+        except NotFound:
+            retry(lambda: w.external_locations.create(name=loc_name, url=url, credential_name=cred_name))
+            print(f"created external location: {loc_name} -> {url}")
+
+    # 3. Catalog - managed location = first container of this client's storage account
+    catalog_root = url_of(containers[0]["container"])
     try:
         w.catalogs.get(catalog)
         print(f"catalog exists: {catalog}")
     except NotFound:
-        w.catalogs.create(name=catalog, storage_root=url, comment=f"Catalog for {client} ({env})")
-        print(f"created catalog: {catalog}")
+        retry(lambda: w.catalogs.create(
+            name=catalog, storage_root=catalog_root, comment=f"Catalog for {client}"))
+        print(f"created catalog: {catalog} -> {catalog_root}")
 
-    full_schema = f"{catalog}.{client}"
-    try:
-        w.schemas.get(full_schema)
-        print(f"schema exists: {full_schema}")
-    except NotFound:
-        # schema storage = folder inside the same client container
-        w.schemas.create(name=client, catalog_name=catalog, storage_root=f"{url}{client}/")
-        print(f"created schema: {full_schema} -> {url}{client}/")
+    # 4. Schema per container - same name as the container, stored inside that container
+    for c in containers:
+        schema = c["schema"]
+        full_schema = f"{catalog}.{schema}"
+        schema_root = f"{url_of(c['container'])}{schema}/"
+        try:
+            w.schemas.get(full_schema)
+            print(f"schema exists: {full_schema}")
+        except NotFound:
+            retry(lambda: w.schemas.create(name=schema, catalog_name=catalog, storage_root=schema_root))
+            print(f"created schema: {full_schema} -> {schema_root}")
 
 
-print("workspace host:", w.config.host)
+print("\nworkspace host:", w.config.host)
 print("metastore id:", w.metastores.current().metastore_id)
 print("running as:", w.current_user.me().user_name)
 
-print("")
+print("\n")
 
 print("--- catalogs and schemas visible to the service principal ---")
 for c in w.catalogs.list():
@@ -107,11 +118,16 @@ for c in w.catalogs.list():
             print(f"    {c.name}.{s.name} | owner: {s.owner} | storage_root: {s.storage_root}")
     except Exception as e:
         print(f"    could not list schemas: {e}")
-    print("")
+    print("\n")
 
-print("")
+print("\n")
+print("--- storage credentials ---")
+for sc in w.storage_credentials.list():
+    print(sc.name, "| owner:", sc.owner)
+
+print("\n")
 print("--- external locations ---")
 for e in w.external_locations.list():
-    print(e.name, "|", e.url, "| owner:", e.owner)
+    print(e.name, "|", e.url, "| credential:", e.credential_name, "| owner:", e.owner)
 
         # Rana8781

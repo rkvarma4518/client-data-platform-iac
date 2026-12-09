@@ -6,7 +6,7 @@
 # ./setup-demo-databricks.sh \
 #   --name            myorg-dbx-dev \
 #   --resource-group  demo \
-#   --location        eastus \
+#   --location        centralus \
 #   [--sku            premium]      # premium (default) | trial | standard
 
 set -euo pipefail

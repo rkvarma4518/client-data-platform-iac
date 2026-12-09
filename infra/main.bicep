@@ -3,52 +3,31 @@ targetScope = 'resourceGroup'
 @description('Environment short name, e.g. dev')
 param environment string
 
-@description('Prefix for resource names (lowercase letters/numbers)')
-param namePrefix string
-
 param location string = resourceGroup().location
 
-@description('One storage account + one container is created per client')
+@description('Each client gets: storage account, UAMI, access connector, Databricks catalog')
 param clients array
+
+@description('Containers created in every client storage account; each also becomes a schema in the client catalog')
+param containers array
 
 param skuName string = 'Standard_LRS'
 
-// ---- Shared identity + access connector (used by ALL storage accounts) ----
-resource uami 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
-  name: 'id-${namePrefix}-${environment}-dbx'
-  location: location
-}
+// Name formats (shared with scripts/names.sh)
+var naming = loadJsonContent('naming.json')
 
-resource accessConnector 'Microsoft.Databricks/accessConnectors@2024-05-01' = {
-  name: 'dbac-${namePrefix}-${environment}'
-  location: location
-  identity: {
-    type: 'UserAssigned'
-    userAssignedIdentities: {
-      '${uami.id}': {}
-    }
-  }
-  properties: {}
-}
-
-// ---- Storage account + container per client ----
-module storage 'modules/storage.bicep' = [for client in clients: {
-  name: 'stg-${client}'
+// ---- Everything for one client lives in modules/client.bicep (isolated per client) ----
+module client 'modules/client.bicep' = [for c in clients: {
+  name: 'client-${c}'
   params: {
+    client: c
+    environment: environment
     location: location
-    // 3-24 chars, lowercase alphanumeric only
-    storageAccountName: take(toLower('${namePrefix}${replace(client, '-', '')}${environment}'), 24)
-    containerName: toLower(client)
+    containers: containers
     skuName: skuName
-    identityPrincipalId: uami.properties.principalId
+    naming: naming
   }
 }]
 
-output identityId string = uami.id
-output identityClientId string = uami.properties.clientId
-output accessConnectorId string = accessConnector.id
-output storageAccounts array = [for (client, i) in clients: {
-  client: client
-  storageAccount: storage[i].outputs.storageAccountName
-  container: storage[i].outputs.containerName
-}]
+// Read by scripts/databricks_catalogs.py
+output clients array = [for (c, i) in clients: client[i].outputs.info]
