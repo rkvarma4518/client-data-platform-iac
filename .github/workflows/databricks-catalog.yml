@@ -1,73 +1,54 @@
-name: Databricks Unity Catalog setup
+name: Create Databricks Catalogs
 
 on:
-  # run automatically after the infra deploy succeeds
   workflow_run:
-    workflows: ['Deploy Bicep']
+    workflows: ['Deploy Storage']
     types: [completed]
-    branches: [main]
   workflow_dispatch:
-    inputs:
-      environment:
-        description: 'Target environment'
-        type: choice
-        options: [dev, test, prod]
-        default: dev
-      client:
-        description: 'Only this client (leave empty for all)'
-        required: false
-        default: ''
-      dry_run:
-        description: 'Only print what would be created'
-        type: boolean
-        default: false
-  push:
-    paths:
-      - 'scripts/databricks_setup.sh'
-      - '.github/workflows/databricks-catalog.yml'
 
-# Required for OIDC
 permissions:
   id-token: write
   contents: read
 
-# never run two setups for the same environment at once
 concurrency:
-  group: databricks-${{ github.event.inputs.environment || 'dev' }}
+  group: databricks-catalogs-dev
   cancel-in-progress: false
 
 jobs:
-  setup:
-    # skip when the triggering infra deploy failed
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+  catalogs:
+    # run only if the storage deployment succeeded (or on manual trigger)
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
-    environment: ${{ github.event.inputs.environment || 'dev' }}
-    env:
-      ENV_NAME: ${{ github.event.inputs.environment || 'dev' }}
-      RESOURCE_GROUP: myorg-${{ github.event.inputs.environment || 'dev' }}-rg
-      NAME_PREFIX: myorg
-      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}   # e.g. https://adb-1234567890.1.azuredatabricks.net
+    environment: dev
     steps:
       - uses: actions/checkout@v4
 
-      # Azure login is now only used for read-only lookups (az storage account list, az identity show, ...)
-      # The identity needs just the Reader role on the resource group.
-      - name: Azure login (OIDC, read-only lookups)
+      - name: Azure login (OIDC)
         uses: azure/login@v2
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Install Databricks CLI
-        uses: databricks/setup-cli@main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
 
-      - name: Create catalogs / schemas (idempotent)
+      - name: Install Databricks SDK
+        run: pip install databricks-sdk
+
+      - name: Read Bicep deployment outputs
+        run: |
+          az deployment group show \
+            --name client-storage \
+            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --query properties.outputs \
+            --output json > outputs.json
+
+      - name: Create storage credential, external locations, catalogs, one schema each
         env:
-          CLIENT_FILTER: ${{ github.event.inputs.client }}
-          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
-          # Databricks service principal (OAuth M2M) that owns the CREATE CATALOG etc. privileges
-          DATABRICKS_AUTH_TYPE: oauth-m2m
-          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
-          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
-        run: bash scripts/databricks_setup.sh
+          DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+          DATABRICKS_AUTH_TYPE: azure-cli      # uses the OIDC login above, no secret needed
+          DATABRICKS_SCHEMA: ${{ vars.DATABRICKS_SCHEMA }}   # optional, default: data
+          ENVIRONMENT: dev
+        run: python scripts/databricks_catalogs.py outputs.json

@@ -1,67 +1,47 @@
-name: Deploy Bicep
+name: Deploy Storage
 
 on:
   push:
-    branches: [main]
+    branches: [dev]
     paths:
       - 'infra/**'
-      - '.github/workflows/deploy-bicep.yml'
+      - '.github/workflows/deploy-storage.yml'
   workflow_dispatch:
-    inputs:
-      environment:
-        description: 'Target environment'
-        type: choice
-        options: [dev, test, prod]
-        default: dev
 
-# Required for OIDC
 permissions:
-  id-token: write
+  id-token: write   # OIDC
   contents: read
 
-env:
-  LOCATION: centralindia
+concurrency:
+  group: deploy-storage-dev
+  cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    # Use a GitHub Environment named dev/test/prod (add approvals on prod if wanted)
-    environment: ${{ github.event.inputs.environment || 'dev' }}
-    env:
-      ENV_NAME: ${{ github.event.inputs.environment || 'dev' }}
-      RESOURCE_GROUP: myorg-${{ github.event.inputs.environment || 'dev' }}-rg
+    environment: dev
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Azure login (OIDC)
         uses: azure/login@v2
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Lint / build Bicep
-        run: az bicep build --file infra/main.bicep
-
-      - name: Ensure resource group exists
+      - name: Ensure resource group
         run: |
           az group create \
-            --name "$RESOURCE_GROUP" \
-            --location "$LOCATION" \
+            --name "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --location "${{ vars.AZURE_LOCATION }}" \
             --output none
 
-      - name: What-if
-        run: |
-          az deployment group what-if \
-            --resource-group "$RESOURCE_GROUP" \
-            --parameters infra/parameters/${ENV_NAME}.bicepparam
-
-      - name: Deploy
-        if: github.event_name != 'pull_request'
+      - name: Deploy Bicep (identity, access connector, storage per client)
         run: |
           az deployment group create \
-            --name "deploy-${{ github.run_number }}" \
-            --resource-group "$RESOURCE_GROUP" \
-            --parameters infra/parameters/main.bicepparam \
-            --output table
+            --name client-storage \
+            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --template-file infra/main.bicep \
+            --parameters infra/main.bicepparam \
+            --output none
