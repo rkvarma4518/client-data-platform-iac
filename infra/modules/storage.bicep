@@ -1,6 +1,6 @@
 param location string
 param storageAccountName string
-param containerName string
+param containerNames array
 param skuName string
 param identityPrincipalId string
 
@@ -26,10 +26,10 @@ resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01'
   name: 'default'
 }
 
-resource container 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+resource container 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = [for name in containerNames: {
   parent: blobService
-  name: containerName
-}
+  name: name
+}]
 
 resource roleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(sa.id, identityPrincipalId, blobDataContributorRoleId)
@@ -42,4 +42,3 @@ resource roleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 }
 
 output storageAccountName string = sa.name
-output containerName string = container.name

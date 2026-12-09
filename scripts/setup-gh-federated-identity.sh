@@ -2,7 +2,7 @@
 
 # chmod +x scripts/setup-gh-federated-identity.sh
 # ./setup-gh-federated-identity.sh \
-#   --app-name        sandbox \
+#   --app-name        sandbox-test \
 #   --resource-group  demo \
 #   --gh-org          rkvarma4518 \
 #   --gh-repo         client-data-platform-iac \

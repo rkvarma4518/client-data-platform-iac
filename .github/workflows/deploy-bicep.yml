@@ -5,7 +5,8 @@ on:
     branches: [dev]
     paths:
       - 'infra/**'
-      - '.github/workflows/deploy-storage.yml'
+      - 'scripts/names.sh'
+      - '.github/workflows/deploy-bicep.yml'
   workflow_dispatch:
 
 permissions:
@@ -30,6 +31,9 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
+      - name: Validate resource names
+        run: bash scripts/names.sh
+
       - name: Ensure resource group
         run: |
           az group create \
@@ -37,7 +41,7 @@ jobs:
             --location "${{ vars.AZURE_LOCATION }}" \
             --output none
 
-      - name: Deploy Bicep (identity, access connector, storage per client)
+      - name: Deploy Bicep (per client= identity, access connector, storage + containers)
         run: |
           az deployment group create \
             --name client-storage \
