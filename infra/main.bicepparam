@@ -30,9 +30,9 @@ param commonName = 'common'
 // Explicit names (not taken from naming.json) so they can never mix with client names.
 // storageAccount: 3-24 lowercase letters/numbers, globally unique.
 param commonNames = {
-  storageAccount: 'stpicommondev'
-  uami: 'common-uami-dev'
-  accessConnector: 'common-dbac-dev'
+  storageAccount: 'stpicommon${environment}'
+  uami: 'common-uami-${environment}'
+  accessConnector: 'common-dbac-${environment}'
 }
 
 // container name -> schema name for the COMMON stack (its own list; add as many as you need).
