@@ -1,45 +1,62 @@
 # Client Data Platform – Infrastructure as Code
 
-Creates an **isolated data platform per client** on Azure + Databricks (Unity Catalog).
+Creates an **isolated data platform per client**, plus **one common (shared) platform**, on
+Azure + Databricks (Unity Catalog).
 
-You edit two lists in one file, push to `dev`, and GitHub Actions builds everything:
+You edit one file, push to `dev`, and GitHub Actions builds everything:
 
 ```bicep
 // infra/main.bicepparam
-param clients = [ 'clienta', 'clientb' ]      // one isolated stack per client
-param containers = [ 'log', 'bronze', 'silver' ]   // created for EVERY client, each also becomes a schema
+param clients = [ 'clienta', 'clientb' ]          // one isolated stack per client
+
+param containerSchemas = {                         // CLIENT stacks: container -> schema
+  log: 'log'
+  bronze: 'bronze'
+  silver: 'silver'
+  final: 'gold'          // container "final" is connected to schema "gold"
+}
+
+// COMMON stack: its own explicit names and its own container -> schema list
+param commonNames = { storageAccount: 'stpicommondev', uami: 'common-uami-dev', accessConnector: 'common-dbac-dev' }
+param commonContainerSchemas = { log: 'log', bronze: 'bronze', silver: 'silver', final: 'gold' }
 ```
+
+**Resources that already exist are reused, never re-created** (see section 6).
 
 ---
 
 ## 1. What you get
 
-For **each client** (nothing is shared between clients):
+For **each client** and for the **common stack** (nothing is shared between stacks). Clients take
+their names from `naming.json` and their containers/schemas from `containerSchemas`. The common stack
+has its **own explicit names** (`commonNames`) and its **own list** (`commonContainerSchemas`), so it
+can have more or different containers/schemas and never mixes with a client:
 
 | Layer | Resource | Example (`clienta`, `dev`) |
 |---|---|---|
 | Azure | Storage account (ADLS Gen2) | `stpiclientadev` |
-| Azure | User-assigned managed identity (UAMI) | `clienta-id-dev` |
+| Azure | User-assigned managed identity (UAMI) | `clienta-uami-dev` |
 | Azure | Databricks access connector (uses that UAMI) | `clienta-dbac-dev` |
-| Azure | One container per entry in `containers` | `log`, `bronze`, `silver` |
+| Azure | One container per key in `containerSchemas` | `log`, `bronze`, `silver`, `final` |
 | Azure | Role: *Storage Blob Data Contributor* for **that client's UAMI only**, on **that client's storage only** | – |
 | Databricks | Storage credential (that client's access connector + UAMI) | `sc_clienta_dev` |
 | Databricks | External location per container | `el_clienta_log_dev`, … |
 | Databricks | Catalog | `clienta_dev` |
-| Databricks | **One schema per container, same name as the container** | `clienta_dev.log`, `.bronze`, `.silver` |
+| Databricks | **One schema per container, named by the map value** | `clienta_dev.log`, `.bronze`, `.silver`, `.gold` (← container `final`) |
 
 ```
 clienta                                             clientb
 ───────                                             ───────
-UAMI  id-clienta-dev                                UAMI  id-clientb-dev
+UAMI  clienta-uami-dev                              UAMI  clientb-uami-dev
   │ (Blob Data Contributor, only here)                │
   ▼                                                   ▼
 Storage stpiclientadev                              Storage stpiclientbdev
   ├─ container log    ◄── schema clienta_dev.log      ├─ container log    ◄── clientb_dev.log
   ├─ container bronze ◄── schema clienta_dev.bronze   ├─ container bronze ◄── clientb_dev.bronze
-  └─ container silver ◄── schema clienta_dev.silver   └─ container silver ◄── clientb_dev.silver
+  ├─ container silver ◄── schema clienta_dev.silver   ├─ container silver ◄── clientb_dev.silver
+  └─ container final  ◄── schema clienta_dev.gold     └─ container final  ◄── clientb_dev.gold
         ▲                                                   ▲
-Access connector dbac-clienta-dev                   Access connector dbac-clientb-dev
+Access connector clienta-dbac-dev                   Access connector clientb-dbac-dev
 Storage credential sc_clienta_dev                   Storage credential sc_clientb_dev
         └──────────── Databricks catalog clienta_dev        └─── catalog clientb_dev
 ```
@@ -47,9 +64,15 @@ Storage credential sc_clienta_dev                   Storage credential sc_client
 **Isolation:** client A's identity has no role on client B's storage, and client A's storage
 credential can only reach client A's storage. A mistake in one client cannot expose another.
 
+The **common stack** has the same shape (storage, UAMI, access connector, storage credential,
+catalog, one schema per container) but is configured separately: `commonNames` gives its storage
+account, UAMI and access connector names; `commonName` (default `common`) only feeds its catalog,
+storage credential and external location names (`common_dev`, `sc_common_dev`, `el_common_<container>_dev`).
+
 Where schema data is stored: `abfss://<container>@<storage>.dfs.core.windows.net/<schema>/`
-(e.g. schema `bronze` → `abfss://bronze@stpiclientadev.dfs.core.windows.net/bronze/`).
-The catalog's own managed location is the root of the **first** container in the list.
+(e.g. schema `gold` → `abfss://final@stpiclientadev.dfs.core.windows.net/gold/`).
+The catalog's own managed location is the root of the **alphabetically first** container
+(`bronze` in the example); every schema has its own location in its own container anyway.
 
 ---
 
@@ -57,19 +80,21 @@ The catalog's own managed location is the root of the **first** container in the
 
 ```
 infra/
-  main.bicep               entry point: loops over clients
-  main.bicepparam          ← YOU EDIT: environment, location, clients, containers
+  main.bicep               entry point: the common stack + a loop over clients
+  main.bicepparam          ← YOU EDIT: environment, location, clients, containerSchemas,
+                           commonName, commonNames, commonContainerSchemas
   naming.json              ← YOU EDIT (optionally): name format of every resource
   modules/
-    client.bicep           everything for ONE client (UAMI, access connector, storage)
-    storage.bicep          storage account + containers + role assignment
+    client.bicep           everything for ONE stack (used for the common stack and each client)
+    storage.bicep          storage account + containers + role assignment (creates only what is missing)
 scripts/
   names.sh                 preview + validate all resource names (no deploy)
+  preflight.sh             finds which Azure resources already exist (so they are reused)
   databricks_catalogs.py   creates credential / external locations / catalog / schemas
   setup-gh-federated-identity.sh   one-time: GitHub → Azure OIDC login
   setup-demo-databricks.sh         optional: create a throw-away Databricks workspace
 .github/workflows/
-  deploy-bicep.yml         on push to `dev` (infra/**): validate names → deploy Azure
+  deploy-bicep.yml         on push to `dev` (infra/**): validate names → check existing → deploy Azure
   databricks-catalog.yml   after the above succeeds: create Databricks objects
 ```
 
@@ -82,13 +107,15 @@ scripts/
 2. `./scripts/names.sh` – check the names look right.
 3. Commit and push to `dev`. Both workflows run automatically.
 
-### Add a container / schema (for all clients)
-1. Add the name to `containers` in `infra/main.bicepparam`.
-2. Push to `dev`. Every client storage account gets the container, and every client
-   catalog gets a schema with the same name.
+### Add a container / schema
+1. Add `container: 'schema'` to `containerSchemas` (all clients) **or** to `commonContainerSchemas`
+   (common stack only) in `infra/main.bicepparam`. Quote a key that has a hyphen: `'raw-data': 'raw'`.
+2. Push to `dev`. The affected storage accounts get the container if it is missing, and the
+   catalogs get that schema, stored in that container.
 
 Container rules: lowercase letters, numbers and single hyphens, 3–63 chars.
-A hyphen becomes `_` in the schema name (`raw-data` → schema `raw_data`).
+Schema rules: lowercase letters, numbers, underscores (a hyphen becomes `_`). Two containers
+cannot map to the same schema (`names.sh` checks this).
 
 ### Removing a client or container
 **Nothing is deleted automatically.** Removing an entry from a list only stops managing it.
@@ -102,15 +129,17 @@ All formats live in **`infra/naming.json`** – one place, used by Bicep *and* `
 
 ```json
 "storageAccount":      "stpi{client}{env}",
-"userAssignedIdentity":"id-{client}-{env}",
-"accessConnector":     "dbac-{client}-{env}",
+"userAssignedIdentity":"{client}-uami-{env}",
+"accessConnector":     "{client}-dbac-{env}",
 "storageCredential":   "sc_{client}_{env}",
 "catalog":             "{client}_{env}",
-"externalLocation":    "el_{client}_{container}_{env}",
-"schema":              "{container}"
+"externalLocation":    "el_{client}_{container}_{env}"
 ```
 
-Tokens: `{client}` `{env}` `{container}`. Keep **one key per line** (`names.sh` reads the file with plain bash).
+Tokens: `{client}` `{env}` `{container}`. For the common stack `{client}` = `commonName`, but its
+storage account, UAMI and access connector names are NOT generated: they come from `commonNames`.
+Keep **one key per line** (`names.sh` reads the file with plain bash).
+Schema names are not here – they are the values of `containerSchemas`.
 
 ### Preview names before deploying
 ```bash
@@ -118,8 +147,9 @@ chmod +x scripts/names.sh
 ./scripts/names.sh              # uses main.bicepparam
 ./scripts/names.sh --env prod   # try another environment
 ```
-It prints every name per client and flags anything that breaks an Azure/Databricks rule
-(storage account > 24 chars, invalid characters, two clients producing the same name…).
+It prints every name for the common stack and each client, and flags anything that breaks an
+Azure/Databricks rule (storage account > 24 chars, invalid characters, two stacks producing the
+same name, a client named like `commonName`, two containers mapped to one schema in either list…).
 The deploy workflow runs it first, so a bad name fails fast, before anything is created.
 
 ### Automatic clean-up applied to names
@@ -129,9 +159,8 @@ The deploy workflow runs it first, so a bad name fails fast, before anything is 
 | Storage account | lowercase, `-` and `_` removed, max 24 chars |
 | Databricks objects (credential, catalog, schema, external location) | lowercase, `-` → `_` |
 
-### Why these defaults (and how to use your original style)
-Default names follow the Azure Cloud Adoption Framework style (`id-`, `dbac-` prefixes,
-lowercase, hyphens), which keeps every Azure resource consistent and easy to filter.
+### Changing the style
+Default names are lowercase with hyphens (`clienta-uami-dev`, `clienta-dbac-dev`).
 If you prefer the underscore style, change two lines in `naming.json`:
 
 ```json
@@ -176,14 +205,35 @@ Because every client now has its own storage credential, `CREATE STORAGE CREDENT
 ## 6. How the pipeline works
 
 1. **Deploy Storage** (`deploy-bicep.yml`) – push to `dev` touching `infra/**`:
-   `names.sh` validation → create resource group → `az deployment group create`.
-   Bicep creates one `client-<name>` deployment per client.
+   `names.sh` validation → create resource group → `preflight.sh` → `az deployment group create`.
+   Bicep creates one `common-<name>` deployment and one `client-<name>` deployment per client.
 2. **Create Databricks Catalogs** (`databricks-catalog.yml`) – starts when step 1 succeeds
    (or manually via *Run workflow*). It reads the deployment outputs and runs
-   `scripts/databricks_catalogs.py`, which for each client creates the storage credential,
-   external locations, catalog and schemas.
+   `scripts/databricks_catalogs.py`, which for the common stack and each client creates the
+   storage credential, external locations, catalog and schemas.
 
-Everything is **idempotent** – re-running only creates what is missing.
+### Existing resources are reused
+Before every deploy, `scripts/preflight.sh` looks in the resource group for each stack's
+storage account, UAMI, access connector, containers and the *Blob Data Contributor* role.
+The result goes to Bicep (`EXISTING_RESOURCES` → `existing` parameter):
+
+| Already exists | What happens |
+|---|---|
+| Storage account, UAMI, access connector | **Not created and not modified** – the existing one is referenced |
+| Container | Skipped; only missing containers are created (also in an existing storage account) |
+| Role assignment | Not added again |
+| Databricks credential / external location / catalog / schema | Skipped by the script, used as they are |
+
+Things to know:
+- "Exists" means *in the deployment resource group, with the exact name from `naming.json`*.
+  If the name is taken elsewhere, preflight fails with a clear message.
+- An existing storage account must have hierarchical namespace (ADLS Gen2) on – preflight warns if not.
+- An existing access connector must already have the stack's UAMI attached, otherwise creating
+  the Databricks storage credential fails.
+- Because existing resources are not touched, changes to their settings (SKU, TLS…) in
+  `storage.bicep` only apply to newly created accounts.
+- Deploying locally without preflight (no `EXISTING_RESOURCES`) simply creates everything;
+  Azure itself treats an identical re-deploy as a no-op.
 
 Role assignments can take a few minutes to propagate, so the script retries external-location
 creation (6 × 30 s) before failing.
@@ -212,7 +262,8 @@ single schema per catalog. The new layout creates **new** resources; the old one
 | Symptom | Likely cause / fix |
 |---|---|
 | `names.sh` reports INVALID | Fix the format in `naming.json` or the client/container name in `main.bicepparam`. |
-| `StorageAccountAlreadyTaken` | Name is globally taken; change the `storageAccount` format. |
+| `StorageAccountAlreadyTaken` / preflight says the name is taken | Name is globally taken outside the resource group; change the `storageAccount` format. |
+| `names.sh` says DUPLICATE storage account | A client is named like `commonName`, or two clients render to the same name. |
 | `AuthorizationFailed` on role assignment | Deploy identity lacks *User Access Administrator* on the resource group. |
 | External location creation keeps retrying | Role assignment still propagating; wait or re-run the workflow. |
 | `PERMISSION_DENIED … CREATE STORAGE CREDENTIAL` | Run the `GRANT` statements in section 5. |

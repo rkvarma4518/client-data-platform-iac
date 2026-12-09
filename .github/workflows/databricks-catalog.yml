@@ -4,6 +4,7 @@ on:
   workflow_run:
     workflows: ['Deploy Storage']
     types: [completed]
+    branches: [dev]
   workflow_dispatch:
 
 permissions:
@@ -45,7 +46,7 @@ jobs:
             --query properties.outputs \
             --output json > outputs.json
 
-      - name: Create per-client storage credential, external locations, catalog and one schema per container
+      - name: Create storage credential, external locations, catalog and schemas (common + per client)
         env:
           DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
           DATABRICKS_AUTH_TYPE: azure-cli      # uses the OIDC login above, no secret needed

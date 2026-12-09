@@ -6,6 +6,7 @@ on:
     paths:
       - 'infra/**'
       - 'scripts/names.sh'
+      - 'scripts/preflight.sh'
       - '.github/workflows/deploy-bicep.yml'
   workflow_dispatch:
 
@@ -41,7 +42,12 @@ jobs:
             --location "${{ vars.AZURE_LOCATION }}" \
             --output none
 
-      - name: Deploy Bicep (per client= identity, access connector, storage + containers)
+      - name: Check what already exists (existing resources are reused, only missing ones are created)
+        run: |
+          bash scripts/preflight.sh "${{ vars.AZURE_RESOURCE_GROUP }}" > existing.json
+          echo "EXISTING_RESOURCES=$(jq -c . existing.json)" >> "$GITHUB_ENV"
+
+      - name: Deploy Bicep (common + per client= identity, access connector, storage + containers)
         run: |
           az deployment group create \
             --name client-storage \

@@ -1,10 +1,9 @@
 {
-  "_help": "SINGLE SOURCE OF TRUTH for resource names. Keep ONE key per line. Tokens: {client} {env} {container}. Run scripts/names.sh to preview.",
+  "_help": "SINGLE SOURCE OF TRUTH for resource names. Keep ONE key per line. Tokens: {client} {env} {container}. {client} is also filled with commonName for the shared set. Schema names are NOT here - they come from containerSchemas in main.bicepparam. Run scripts/names.sh to preview.",
   "storageAccount": "stpi{client}{env}",
   "userAssignedIdentity": "{client}-uami-{env}",
   "accessConnector": "{client}-dbac-{env}",
   "storageCredential": "sc_{client}_{env}",
   "catalog": "{client}_{env}",
-  "externalLocation": "el_{client}_{container}_{env}",
-  "schema": "{container}"
+  "externalLocation": "el_{client}_{container}_{env}"
 }

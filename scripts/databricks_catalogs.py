@@ -1,12 +1,13 @@
-"""Idempotently create, for EACH client (all names come from the Bicep outputs / infra/naming.json):
+"""Idempotently create, for the COMMON stack and for EACH client (all names come from the Bicep
+outputs / infra/naming.json / containerSchemas in infra/main.bicepparam):
 
-   - a storage credential   (that client's own access connector + user-assigned identity)
+   - a storage credential   (that stack's own access connector + user-assigned identity)
    - one external location  per container
-   - a catalog              (managed location = first container of the client's storage account)
-   - one schema per container, named after the container, with its managed location
-     in that container:  abfss://<container>@<storage>.dfs.core.windows.net/<schema>/
+   - a catalog              (managed location = root of the alphabetically first container)
+   - one schema per container, named by containerSchemas (container -> schema), with its
+     managed location in that container:  abfss://<container>@<storage>.dfs.core.windows.net/<schema>/
 
-Re-running is safe: anything that already exists is left alone.
+Re-running is safe: anything that already exists is USED as it is, never re-created or changed.
 All catalogs live in the single Databricks workspace/metastore you point DATABRICKS_HOST at.
 """
 import json
@@ -20,7 +21,8 @@ from databricks.sdk.service.catalog import AzureManagedIdentityRequest
 with open(sys.argv[1]) as f:
     outputs = json.load(f)
 
-clients = outputs["clients"]["value"]
+# the shared "common" stack first, then every client - they are all handled identically
+stacks = [outputs["common"]["value"]] + outputs["clients"]["value"]
 
 w = WorkspaceClient()
 
@@ -42,17 +44,18 @@ def retry(fn, attempts=6, delay=30):
             time.sleep(delay)
 
 
-for item in clients:
+for item in stacks:
     client = item["client"]
     storage = item["storageAccount"]
     cred_name = item["storageCredential"]
     catalog = item["catalog"]
-    containers = item["containers"]
+    # container -> schema pairs; sorted so the choice of catalog root never depends on output order
+    containers = sorted(item["containers"], key=lambda c: c["container"])
 
     def url_of(container):
         return f"abfss://{container}@{storage}.dfs.core.windows.net/"
 
-    print(f"\n=== client: {client} | storage: {storage} | catalog: {catalog} ===")
+    print(f"\n=== stack: {client} | storage: {storage} | catalog: {catalog} ===")
 
     # 1. Storage credential - one per client (isolation)
     try:
@@ -79,7 +82,7 @@ for item in clients:
             retry(lambda: w.external_locations.create(name=loc_name, url=url, credential_name=cred_name))
             print(f"created external location: {loc_name} -> {url}")
 
-    # 3. Catalog - managed location = first container of this client's storage account
+    # 3. Catalog - managed location = root of the first container (alphabetical) of this stack's storage account
     catalog_root = url_of(containers[0]["container"])
     try:
         w.catalogs.get(catalog)
@@ -89,7 +92,7 @@ for item in clients:
             name=catalog, storage_root=catalog_root, comment=f"Catalog for {client}"))
         print(f"created catalog: {catalog} -> {catalog_root}")
 
-    # 4. Schema per container - same name as the container, stored inside that container
+    # 4. Schema per container - name from containerSchemas, stored inside that container
     for c in containers:
         schema = c["schema"]
         full_schema = f"{catalog}.{schema}"
