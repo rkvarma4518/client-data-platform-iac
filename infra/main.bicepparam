@@ -1,7 +1,9 @@
 using './main.bicep'
 
-param environment = 'dev'
-param location = 'eastus'
+// param environment = 'dev'
+// param location = 'eastus'
+param environment = readEnvironmentVariable('ENVIRONMENT', 'dev')
+param location    = readEnvironmentVariable('LOCATION', 'eastus')
 
 // Client-specific: one storage account + one UAMI + one access connector + one Databricks catalog per client.
 // Add/remove entries and push -> workflows create/update everything.

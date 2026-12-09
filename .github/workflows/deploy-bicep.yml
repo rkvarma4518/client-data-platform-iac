@@ -1,13 +1,6 @@
 name: Deploy Storage
 
 on:
-  push:
-    branches: [dev]
-    paths:
-      - 'infra/**'
-      - 'scripts/names.sh'
-      - 'scripts/preflight.sh'
-      - '.github/workflows/deploy-bicep.yml'
   workflow_dispatch:
 
 permissions:
@@ -21,7 +14,12 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment: dev
+    environment: ${{ github.ref_name == 'master' && 'prod' || github.ref_name }}
+
+    env:
+      ENVIRONMENT:              ${{ github.ref_name == 'master' && 'prod' || github.ref_name }}
+      LOCATION:                 ${{ vars.LOCATION }}
+
     steps:
       - uses: actions/checkout@v4
 

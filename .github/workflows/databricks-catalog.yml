@@ -16,7 +16,12 @@ jobs:
     # run only if the storage deployment succeeded (or on manual trigger)
     if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
-    environment: dev
+    environment: ${{ github.ref_name == 'master' && 'prod' || github.ref_name }}
+
+    env:
+      ENVIRONMENT:              ${{ github.ref_name == 'master' && 'prod' || github.ref_name }}
+      LOCATION:                 ${{ vars.LOCATION }}
+
     steps:
       - uses: actions/checkout@v4
 
