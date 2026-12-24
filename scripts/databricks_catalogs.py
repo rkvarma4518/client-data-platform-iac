@@ -1,5 +1,5 @@
 """Idempotently create, for the COMMON stack and for EACH client (all names come from the Bicep
-outputs / infra/naming.json / containerSchemas in infra/main.bicepparam):
+outputs / infra/naming.json / the CONTAINER_SCHEMAS variables):
 
    - a storage credential   (that stack's own access connector + user-assigned identity)
    - one external location  per container

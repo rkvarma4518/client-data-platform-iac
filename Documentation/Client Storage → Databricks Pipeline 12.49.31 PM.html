@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Client Storage → Databricks Pipeline</title>
+<style>
+:root{
+  --bg:#f4f6fb;--card:#ffffff;--text:#1b2133;--muted:#667085;--border:#dfe3ee;--line:#b9c1d6;
+  --gh:#6e5adf;--az:#0b7bd8;--db:#f2542d;--ok:#15935a;--warn:#c27a06;--shadow:0 4px 18px rgba(30,40,80,.08);
+  box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){--bg:#0e1220;--card:#171d31;--text:#e8ebf5;--muted:#9aa3bd;--border:#262e4a;--line:#3a4466;--shadow:0 4px 18px rgba(0,0,0,.35);color-scheme:dark}
+}
+:root[data-theme="dark"]{--bg:#0e1220;--card:#171d31;--text:#e8ebf5;--muted:#9aa3bd;--border:#262e4a;--line:#3a4466;--shadow:0 4px 18px rgba(0,0,0,.35);color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.45}
+.wrap{max-width:1080px;margin:0 auto;padding:28px 18px 60px}
+header{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;margin-bottom:22px}
+h1{font-size:clamp(1.3rem,3.4vw,1.9rem);margin:0}
+.sub{color:var(--muted);margin:4px 0 0;font-size:.95rem}
+.tools{display:flex;gap:8px}
+button{font:inherit;cursor:pointer;border:1px solid var(--border);background:var(--card);color:var(--text);padding:8px 14px;border-radius:999px;box-shadow:var(--shadow)}
+button.primary{background:linear-gradient(135deg,var(--gh),var(--az));color:#fff;border:0}
+.legend{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:20px;font-size:.82rem;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.dot{width:10px;height:10px;border-radius:50%}
+.lanes{display:grid;grid-template-columns:1fr;gap:18px}
+@media(min-width:900px){.lanes{grid-template-columns:1fr 1fr;gap:0 56px;align-items:start}}
+.lane{background:color-mix(in srgb,var(--card) 60%,transparent);border:1px solid var(--border);border-radius:20px;padding:18px;position:relative}
+.lane-head{border-left:5px solid var(--c);padding-left:12px;margin-bottom:16px}
+.lane-head h2{margin:0;font-size:1.05rem}
+.lane-head code{font-size:.75rem;color:var(--muted)}
+.link{display:none}
+@media(min-width:900px){.link{display:flex;position:absolute;right:-56px;top:50%;width:56px;align-items:center;justify-content:center;flex-direction:column;font-size:.68rem;color:var(--muted);text-align:center}
+.link b{font-size:1.4rem;color:var(--db);line-height:1}}
+.mobile-link{text-align:center;color:var(--muted);font-size:.8rem}
+@media(min-width:900px){.mobile-link{display:none}}
+.step{position:relative;background:var(--card);border:1px solid var(--border);border-left:5px solid var(--c);border-radius:14px;padding:12px 14px;margin-bottom:26px;box-shadow:var(--shadow);cursor:pointer;transition:transform .2s,box-shadow .2s,outline-color .2s;outline:2px solid transparent}
+.step:hover{transform:translateY(-2px)}
+.step::after{content:"";position:absolute;left:50%;bottom:-26px;width:2px;height:26px;background:var(--line)}
+.step::before{content:"▼";position:absolute;left:50%;bottom:-27px;transform:translateX(-50%);font-size:.6rem;color:var(--line);z-index:1}
+.lane>.step:last-child,.group>.step:last-child{margin-bottom:0}
+.lane>.step:last-child::after,.lane>.step:last-child::before{display:none}
+.group>.step:last-child::after,.group>.step:last-child::before{display:none}
+.step.active{outline-color:var(--c);box-shadow:0 0 0 6px color-mix(in srgb,var(--c) 18%,transparent),var(--shadow)}
+.top{display:flex;gap:10px;align-items:flex-start}
+.num{flex:none;width:26px;height:26px;border-radius:50%;background:var(--c);color:#fff;font-size:.8rem;font-weight:700;display:grid;place-items:center}
+.t{font-weight:650}
+.d{color:var(--muted);font-size:.87rem}
+.more{display:none;margin-top:10px;padding-top:10px;border-top:1px dashed var(--border);font-size:.85rem}
+.step.open .more{display:block}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{font-size:.74rem;padding:3px 9px;border-radius:999px;background:color-mix(in srgb,var(--c) 14%,transparent);color:var(--text);border:1px solid color-mix(in srgb,var(--c) 35%,transparent)}
+.branch{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.pill{font-size:.72rem;padding:3px 9px;border-radius:8px;font-weight:600}
+.skip{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.mk{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.group{border:2px dashed var(--line);border-radius:16px;padding:26px 12px 12px;margin:0 0 26px;position:relative}
+.group::before{content:attr(data-label);position:absolute;top:-11px;left:14px;background:var(--bg);padding:0 8px;font-size:.75rem;font-weight:700;color:var(--muted);letter-spacing:.03em}
+.lane>.group:last-child{margin-bottom:0}
+.hint{margin-top:22px;color:var(--muted);font-size:.82rem;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Client Storage → Databricks Pipeline</h1>
+      <p class="sub">Bicep deploy and Unity Catalog setup via GitHub Actions. Click any step for details.</p>
+    </div>
+    <div class="tools">
+      <button class="primary" id="play">▶ Play flow</button>
+      <button id="theme">◐ Theme</button>
+    </div>
+  </header>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--gh)"></i>GitHub</span>
+    <span><i class="dot" style="background:var(--az)"></i>Azure</span>
+    <span><i class="dot" style="background:var(--db)"></i>Databricks</span>
+    <span><i class="dot" style="background:var(--ok)"></i>exists → skip</span>
+    <span><i class="dot" style="background:var(--warn)"></i>missing → create</span>
+  </div>
+  <div class="lanes" id="lanes"></div>
+  <p class="hint">Every Databricks object is looked up first, so re-running the workflow is safe.</p>
+</div>
+
+<script>
+const lanes = [
+  { title:'Workflow 1 · Deploy Bicep', file:'.github/workflows/deploy-bicep.yml', link:true, steps:[
+    {c:'--gh',t:'Push to main or manual run',d:'Triggers on changes under infra/ or workflow_dispatch.',
+     more:'Pull requests run build + what-if only. Pushes to main and manual runs also deploy. The environment (dev / test / prod) selects the GitHub Environment and its secrets.'},
+    {c:'--gh',t:'Azure login with OIDC',d:'azure/login@v2, no stored passwords.',
+     more:'GitHub issues a short-lived token (id-token: write). Entra ID trusts it through a federated credential whose subject is repo:ORG/REPO:environment:ENV.',
+     chips:['AZURE_CLIENT_ID','AZURE_TENANT_ID','AZURE_SUBSCRIPTION_ID']},
+    {c:'--az',t:'Build and what-if',d:'az bicep build, then az deployment group what-if.',
+     more:'Catches syntax errors and previews exactly what will change before anything is deployed.'},
+    {c:'--az',t:'Ensure resource group',d:'az group create (no-op if it exists).',more:'Name pattern: myorg-ENV-rg.'},
+    {c:'--az',t:'Deploy main.bicep',d:'Loops over the clients list and calls client.bicep for each.',
+     more:'Roles needed for the OIDC identity: Contributor, plus Role Based Access Control Administrator (to create the container role assignment).',
+     group:'↻ for each client in the list',
+     chips:['Managed identity','Access connector','Storage account','Blob container','Blob Data Contributor']}
+  ]},
+  { title:'Workflow 2 · Databricks catalog setup', file:'.github/workflows/databricks-catalog.yml', steps:[
+    {c:'--gh',t:'Runs after a successful deploy',d:'workflow_run, or manual with dry_run / client filter.',
+     more:'Skipped automatically if the deploy failed. A concurrency group stops two runs for the same environment overlapping.'},
+    {c:'--az',t:'Azure login (read-only)',d:'Only used to look up resources; Reader role is enough.',
+     more:'Lists tagged storage accounts and containers through the management API, so no blob data permissions are needed.'},
+    {c:'--db',t:'Authenticate to Databricks',d:'Service principal with OAuth M2M.',
+     more:'The principal needs CREATE STORAGE CREDENTIAL, CREATE EXTERNAL LOCATION and CREATE CATALOG on the metastore.',
+     chips:['DATABRICKS_CLIENT_ID','DATABRICKS_CLIENT_SECRET','DATABRICKS_HOST']},
+    {c:'--az',t:'Discover client storage',d:'Storage accounts tagged client + environment.',
+     more:'For each account the script derives the access connector and identity names with the same rules as the Bicep, using names.sh.'},
+    {c:'--db',t:'Storage credential',d:'Access connector + user-assigned identity.',check:true,group:'↻ for each client',
+     more:'Name: myorg_CLIENT_cred_ENV. Each client has its own credential, so access stays isolated.'},
+    {c:'--db',t:'External location per container',d:'abfss://container@account.dfs.core.windows.net/',check:true,group:'↻ for each client',
+     more:'One location for every container found in the storage account.'},
+    {c:'--db',t:'Catalog',d:'myorg_CLIENT_ENV with a managed location.',check:true,group:'↻ for each client',
+     more:'Managed location is the first container, under /__catalog__.'},
+    {c:'--db',t:'Schema per container',d:'Named after the container, hyphens become underscores.',check:true,group:'↻ for each client',
+     more:'Each schema’s managed location is /schemas/NAME inside its own container.'},
+    {c:'--ok',t:'Summary',d:'Prints created and skipped counts.',more:'A second run should report created=0.'}
+  ]}
+];
+
+const root = document.getElementById('lanes');
+let n = 0;
+lanes.forEach(l => {
+  const lane = document.createElement('section');
+  lane.className = 'lane';
+  lane.style.setProperty('--c', l.steps[0].c === '--gh' ? 'var(--gh)' : 'var(--az)');
+  lane.innerHTML = `<div class="lane-head"><h2>${l.title}</h2><code>${l.file}</code></div>`;
+  let grp = null, grpName = null;
+  l.steps.forEach(s => {
+    n++;
+    const el = document.createElement('div');
+    el.className = 'step';
+    el.style.setProperty('--c', `var(${s.c})`);
+    el.innerHTML = `<div class="top"><div class="num">${n}</div><div><div class="t">${s.t}</div><div class="d">${s.d}</div></div></div>`
+      + (s.check ? `<div class="branch"><span class="pill skip">exists → skip</span><span class="pill mk">missing → create</span></div>` : '')
+      + `<div class="more">${s.more}${s.chips ? '<div class="chips">' + s.chips.map(x => `<span class="chip">${x}</span>`).join('') + '</div>' : ''}</div>`;
+    el.addEventListener('click', () => el.classList.toggle('open'));
+    if (s.group) {
+      if (grpName !== s.group) {
+        grp = document.createElement('div');
+        grp.className = 'group';
+        grp.dataset.label = s.group;
+        lane.appendChild(grp);
+        grpName = s.group;
+      }
+      grp.appendChild(el);
+    } else { grp = null; grpName = null; lane.appendChild(el); }
+  });
+  if (l.link) {
+    const k = document.createElement('div');
+    k.className = 'link';
+    k.innerHTML = '<b>➜</b>on success';
+    lane.appendChild(k);
+  }
+  root.appendChild(lane);
+  if (l.link) {
+    const m = document.createElement('div');
+    m.className = 'mobile-link';
+    m.textContent = '▼ on success, Workflow 2 starts ▼';
+    root.appendChild(m);
+  }
+});
+
+// Play the flow step by step
+const steps = [...document.querySelectorAll('.step')];
+const playBtn = document.getElementById('play');
+let timer = null, idx = 0;
+function stop() { clearInterval(timer); timer = null; playBtn.textContent = '▶ Play flow'; }
+function tick() {
+  steps.forEach(s => s.classList.remove('active'));
+  if (idx >= steps.length) { stop(); idx = 0; return; }
+  const s = steps[idx++];
+  s.classList.add('active');
+  s.scrollIntoView({behavior:'smooth', block:'center'});
+}
+playBtn.addEventListener('click', () => {
+  if (timer) { stop(); return; }
+  idx = 0; tick();
+  timer = setInterval(tick, 1300);
+  playBtn.textContent = '■ Stop';
+});
+
+// Theme toggle (in memory only)
+document.getElementById('theme').addEventListener('click', () => {
+  const r = document.documentElement;
+  const dark = r.dataset.theme ? r.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  r.dataset.theme = dark ? 'light' : 'dark';
+});
+</script>
+</body>
+</html>

@@ -44,8 +44,11 @@ module common 'modules/client.bicep' = {
 }
 
 // ---- Everything for one client lives in modules/client.bicep (isolated per client) ----
+// Each client is deployed into its OWN resource group (must already exist - see the deploy workflow).
+// The common stack stays in the deployment's resource group.
 module client 'modules/client.bicep' = [for c in clients: {
   name: 'client-${c}'
+  scope: resourceGroup(replace(replace(naming.resourceGroup, '{client}', toLower(c)), '{env}', environment))
   params: {
     client: c
     environment: environment

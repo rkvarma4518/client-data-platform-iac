@@ -18,7 +18,15 @@ jobs:
 
     env:
       ENVIRONMENT:              ${{ github.ref_name == 'master' && 'prod' || github.ref_name }}
-      LOCATION:                 ${{ vars.LOCATION }}
+      CLIENTS:                  ${{ vars.CLIENTS }}
+      CONTAINER_SCHEMAS:        ${{ vars.CONTAINER_SCHEMAS }}
+      COMMON_CONTAINER_SCHEMAS: ${{ vars.COMMON_CONTAINER_SCHEMAS }}
+      COMMON_NAME:              ${{ vars.COMMON_NAME }}
+      COMMON_STORAGE_ACCOUNT:   ${{ vars.COMMON_STORAGE_ACCOUNT }}
+      COMMON_UAMI:              ${{ vars.COMMON_UAMI }}
+      COMMON_ACCESS_CONNECTOR:  ${{ vars.COMMON_ACCESS_CONNECTOR }}
+      SKU_NAME:                 ${{ vars.SKU_NAME }}
+      AZURE_LOCATION:           ${{ vars.AZURE_LOCATION }}
 
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +48,18 @@ jobs:
             --location "${{ vars.AZURE_LOCATION }}" \
             --output none
 
+      - name: Ensure client resource groups
+        run: |
+          stacks="$(bash scripts/names.sh --tsv)"
+          for rg in $(cut -f5 <<< "$stacks" | grep -v '^-$'); do
+            if az group show --name "$rg" --output none 2>/dev/null; then
+              echo "exists: $rg"
+            elif ! az group create --name "$rg" --location "${{ vars.AZURE_LOCATION }}" --output none; then
+              echo "::error::Cannot create resource group $rg. Run scripts/setup-gh-federated-identity.sh once as an admin."
+              exit 1
+            fi
+          done
+
       - name: Check what already exists (existing resources are reused, only missing ones are created)
         run: |
           bash scripts/preflight.sh "${{ vars.AZURE_RESOURCE_GROUP }}" > existing.json
@@ -47,9 +67,10 @@ jobs:
 
       - name: Deploy Bicep (common + per client= identity, access connector, storage + containers)
         run: |
+          bash scripts/build-params.sh params.json   # now includes EXISTING_RESOURCES
           az deployment group create \
             --name client-storage \
             --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
             --template-file infra/main.bicep \
-            --parameters infra/main.bicepparam \
+            --parameters @params.json \
             --output none

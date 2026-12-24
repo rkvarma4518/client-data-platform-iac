@@ -3,11 +3,11 @@
 # Preview (and validate) the name of every resource this project creates.
 # Nothing is deployed - it only reads:
 #   infra/naming.json       -> the name formats      (edit THIS to change a convention)
-#   infra/main.bicepparam   -> environment, clients, containerSchemas, commonName, commonNames, commonContainerSchemas
+#   environment variables   -> see scripts/build-params.sh
 #
 # Usage:
 #   chmod +x scripts/names.sh
-#   ./scripts/names.sh                 # use values from main.bicepparam
+#   ./scripts/names.sh                 # use the environment variables
 #   ./scripts/names.sh --env prod      # preview another environment
 #   ./scripts/names.sh --tsv           # machine-readable (used by scripts/preflight.sh), no validation
 #
@@ -21,7 +21,6 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAMING="$HERE/../infra/naming.json"
-PARAMS="$HERE/../infra/main.bicepparam"
 
 ENV_OVERRIDE=""
 TSV=0
@@ -36,40 +35,21 @@ done
 
 # ─── read inputs ──────────────────────────────────────────────────────────────
 template() {   # template <key>  -> format string from naming.json
-  sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\"\(.*\)\"[[:space:]]*,\{0,1\}[[:space:]]*\$/\1/p" "$NAMING"
+  jq -r --arg k "$1" '.[$k]' "$NAMING"
 }
 
-read_list() {  # read_list <param>  -> one value per line
-  awk -v name="$1" '
-    $0 ~ "^[[:space:]]*param[[:space:]]+" name "[[:space:]]*=[[:space:]]*\\[" { inlist=1; next }
-    inlist && /\]/ { inlist=0 }
-    inlist { print }
-  ' "$PARAMS" | sed -e 's#//.*##' -e "s/['\"[:space:]]//g" | grep -v '^$' || true
-}
+[[ -n "$ENV_OVERRIDE" ]] && export ENVIRONMENT="$ENV_OVERRIDE"
+JSON="$(bash "$HERE/build-params.sh")"           # built from environment variables
+param() { jq -r ".parameters.$1" <<< "$JSON"; }
 
-read_map() {   # read_map <param>  -> one "key:value" per line (object param, one entry per line)
-  awk -v name="$1" '
-    $0 ~ "^[[:space:]]*param[[:space:]]+" name "[[:space:]]*=[[:space:]]*\\{" { inmap=1; next }
-    inmap && /\}/ { inmap=0 }
-    inmap { print }
-  ' "$PARAMS" | sed -e 's#//.*##' -e "s/['\"[:space:]]//g" | grep -v '^$' || true
-}
+ENV="$(param 'environment.value')"
+COMMON="$(param 'commonName.value')"
+CLIENTS="$(param 'clients.value[]')"
+MAP="$(param 'containerSchemas.value | to_entries[] | "\(.key):\(.value)"')"
+COMMON_MAP="$(param 'commonContainerSchemas.value | to_entries[] | "\(.key):\(.value)"')"
+COMMON_NAMES="$(param 'commonNames.value | to_entries[] | "\(.key):\(.value)"')"
 
-ENV="${ENV_OVERRIDE:-$(sed -n "s/^param environment[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" "$PARAMS")}"
-COMMON="$(sed -n "s/^param commonName[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" "$PARAMS")"
-COMMON="${COMMON:-common}"                       # same default as main.bicep
-CLIENTS="$(read_list clients)"
-MAP="$(read_map containerSchemas)"               # clients - lines: container:schema
-COMMON_MAP="$(read_map commonContainerSchemas)"  # common stack - lines: container:schema
-COMMON_NAMES="$(read_map commonNames)"           # common stack - lines: storageAccount:..., uami:..., accessConnector:...
-
-[[ -z "$ENV"     ]] && { echo "Could not read 'environment' from $PARAMS"; exit 1; }
-[[ -z "$CLIENTS" ]] && { echo "Could not read 'clients' from $PARAMS";     exit 1; }
-[[ -z "$MAP"        ]] && { echo "Could not read 'containerSchemas' from $PARAMS (expected: container: 'schema' entries, one per line)"; exit 1; }
-[[ -z "$COMMON_MAP" ]] && { echo "Could not read 'commonContainerSchemas' from $PARAMS"; exit 1; }
-for k in storageAccount uami accessConnector; do
-  printf '%s\n' "$COMMON_NAMES" | grep -q "^$k:" || { echo "commonNames in $PARAMS must define '$k'"; exit 1; }
-done
+[[ -z "$CLIENTS" ]] && { echo "CLIENTS has no client names"; exit 1; }
 
 # ─── rendering helpers (mirror client.bicep) ──────────────────────────────────
 lower()  { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
@@ -93,17 +73,20 @@ is_common()  { [[ "$1" == "$COMMON_KEY" ]]; }
 stack_map()  { if is_common "$1"; then printf '%s\n' "$COMMON_MAP"; else printf '%s\n' "$MAP"; fi; }
 common_name() { printf '%s\n' "$COMMON_NAMES" | sed -n "s/^$1://p"; }   # explicit common name
 
+# resource group of a client stack; "-" = common stack (stays in the deployment resource group)
+rg_of()   { if is_common "$1"; then printf '%s' '-'; else render "$(template resourceGroup)" "$1"; fi; }
+
 # names of one stack: the common stack uses its explicit names, clients use the naming.json formats
 sa_of()   { if is_common "$1"; then common_name storageAccount; else to_storage_name "$(render "$(template storageAccount)" "$1")"; fi; }
 uami_of() { if is_common "$1"; then common_name uami;            else render "$(template userAssignedIdentity)" "$1"; fi; }
 ac_of()   { if is_common "$1"; then common_name accessConnector; else render "$(template accessConnector)" "$1"; fi; }
 
-# ─── machine-readable mode:  stack <TAB> storage <TAB> uami <TAB> access connector <TAB> containers ──
+# ─── machine-readable mode:  stack <TAB> storage <TAB> uami <TAB> access connector <TAB> resource group <TAB> containers ──
 if (( TSV )); then
   for c in $STACKS; do
     sa="$(sa_of "$c")"
     containers="$(stack_map "$c" | cut -d: -f1 | tr '[:upper:]' '[:lower:]' | tr '\n' ' ')"
-    printf '%s\t%s\t%s\t%s\t%s\n' "$c" "${sa:0:24}" "$(uami_of "$c")" "$(ac_of "$c")" "${containers% }"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$c" "${sa:0:24}" "$(uami_of "$c")" "$(ac_of "$c")" "$(rg_of "$c")" "${containers% }"
   done
   exit 0
 fi
@@ -141,6 +124,11 @@ for c in $STACKS; do
   echo
   echo "━━━ $kind: $c ━━━"
   echo "  [Azure]"
+  if is_common "$c"; then
+    echo "  Resource group         (the deployment resource group: AZURE_RESOURCE_GROUP)"
+  else
+    row "Resource group"     "$(rg_of "$c")" '^[A-Za-z0-9._()-]*[A-Za-z0-9_()-]$' 90
+  fi
   if (( ${#sa_full} > 24 )); then
     row "Storage account"    "$sa_full" '^[a-z0-9]{3,24}$' 24 "(would be cut to 24 chars - shorten the client name or format)"
   else

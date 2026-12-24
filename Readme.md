@@ -3,23 +3,20 @@
 Creates an **isolated data platform per client**, plus **one common (shared) platform**, on
 Azure + Databricks (Unity Catalog).
 
-You edit one file, push to `dev`, and GitHub Actions builds everything:
+All parameters come from GitHub environment variables. `scripts/build-params.sh` turns them into
+the Bicep parameters file.
 
-```bicep
-// infra/main.bicepparam
-param clients = [ 'clienta', 'clientb' ]          // one isolated stack per client
+| Variable | Example / default |
+|---|---|
+| `CLIENTS` | `clienta,clientb` (required) |
+| `CONTAINER_SCHEMAS` | `log:log,bronze:bronze,silver:silver,final:gold` (required) |
+| `COMMON_CONTAINER_SCHEMAS` | same format (required) |
+| `AZURE_LOCATION` | `centralus` (required) |
+| `AZURE_RESOURCE_GROUP` | `rg-sandbox-dev` (required) |
+| `COMMON_NAME`, `SKU_NAME` | `common`, `Standard_LRS` |
+| `COMMON_STORAGE_ACCOUNT`, `COMMON_UAMI`, `COMMON_ACCESS_CONNECTOR` | `stpicommon<env>`, `common-uami-<env>`, `common-dbac-<env>` |
 
-param containerSchemas = {                         // CLIENT stacks: container -> schema
-  log: 'log'
-  bronze: 'bronze'
-  silver: 'silver'
-  final: 'gold'          // container "final" is connected to schema "gold"
-}
-
-// COMMON stack: its own explicit names and its own container -> schema list
-param commonNames = { storageAccount: 'stpicommondev', uami: 'common-uami-dev', accessConnector: 'common-dbac-dev' }
-param commonContainerSchemas = { log: 'log', bronze: 'bronze', silver: 'silver', final: 'gold' }
-```
+To run `names.sh` or the setup script locally, `export` the same variables first.
 
 **Resources that already exist are reused, never re-created** (see section 6).
 
@@ -76,18 +73,27 @@ The catalog's own managed location is the root of the **alphabetically first** c
 
 ---
 
+### Resource groups
+Each client is deployed into its own resource group, named by `resourceGroup` in `naming.json`
+(`rg-clienta-dev`). The common stack stays in `AZURE_RESOURCE_GROUP`. After adding a client, an
+admin re-runs `scripts/setup-gh-federated-identity.sh` to create its group and grant the deploy
+identity its roles there.
+To skip that step for future clients, run the script once with `--subscription-scope`: the
+identity gets its roles on the whole subscription and the workflow creates new groups itself.
+
+---
+
 ## 2. Repository layout
 
 ```
 infra/
   main.bicep               entry point: the common stack + a loop over clients
-  main.bicepparam          ← YOU EDIT: environment, location, clients, containerSchemas,
-                           commonName, commonNames, commonContainerSchemas
   naming.json              ← YOU EDIT (optionally): name format of every resource
   modules/
     client.bicep           everything for ONE stack (used for the common stack and each client)
     storage.bicep          storage account + containers + role assignment (creates only what is missing)
 scripts/
+  build-params.sh          builds Bicep parameters from environment variables
   names.sh                 preview + validate all resource names (no deploy)
   preflight.sh             finds which Azure resources already exist (so they are reused)
   databricks_catalogs.py   creates credential / external locations / catalog / schemas
@@ -103,13 +109,14 @@ scripts/
 ## 3. Day-to-day usage
 
 ### Add a client
-1. Add the name to `clients` in `infra/main.bicepparam`.
+1. Add the name to `clients` in the GitHub environment variables.
 2. `./scripts/names.sh` – check the names look right.
-3. Commit and push to `dev`. Both workflows run automatically.
+3. Without `--subscription-scope`: re-run `scripts/setup-gh-federated-identity.sh`.
+4. Commit and push, then run the workflows.
 
 ### Add a container / schema
 1. Add `container: 'schema'` to `containerSchemas` (all clients) **or** to `commonContainerSchemas`
-   (common stack only) in `infra/main.bicepparam`. Quote a key that has a hyphen: `'raw-data': 'raw'`.
+   (common stack only) in the GitHub environment variables. Quote a key that has a hyphen: `'raw-data': 'raw'`.
 2. Push to `dev`. The affected storage accounts get the container if it is missing, and the
    catalogs get that schema, stored in that container.
 
@@ -128,6 +135,7 @@ Delete the old Azure/Databricks objects yourself if you really want them gone.
 All formats live in **`infra/naming.json`** – one place, used by Bicep *and* `names.sh`:
 
 ```json
+"resourceGroup":       "rg-{client}-{env}",
 "storageAccount":      "stpi{client}{env}",
 "userAssignedIdentity":"{client}-uami-{env}",
 "accessConnector":     "{client}-dbac-{env}",
@@ -144,7 +152,7 @@ Schema names are not here – they are the values of `containerSchemas`.
 ### Preview names before deploying
 ```bash
 chmod +x scripts/names.sh
-./scripts/names.sh              # uses main.bicepparam
+./scripts/names.sh              # uses the exported variables
 ./scripts/names.sh --env prod   # try another environment
 ```
 It prints every name for the common stack and each client, and flags anything that breaks an
@@ -225,7 +233,7 @@ The result goes to Bicep (`EXISTING_RESOURCES` → `existing` parameter):
 | Databricks credential / external location / catalog / schema | Skipped by the script, used as they are |
 
 Things to know:
-- "Exists" means *in the deployment resource group, with the exact name from `naming.json`*.
+- "Exists" means *in that stack's resource group, with the exact name from `naming.json`*.
   If the name is taken elsewhere, preflight fails with a clear message.
 - An existing storage account must have hierarchical namespace (ADLS Gen2) on – preflight warns if not.
 - An existing access connector must already have the stack's UAMI attached, otherwise creating
@@ -261,7 +269,7 @@ single schema per catalog. The new layout creates **new** resources; the old one
 
 | Symptom | Likely cause / fix |
 |---|---|
-| `names.sh` reports INVALID | Fix the format in `naming.json` or the client/container name in `main.bicepparam`. |
+| `names.sh` reports INVALID | Fix the format in `naming.json` or the client/container name in the GitHub variables. |
 | `StorageAccountAlreadyTaken` / preflight says the name is taken | Name is globally taken outside the resource group; change the `storageAccount` format. |
 | `names.sh` says DUPLICATE storage account | A client is named like `commonName`, or two clients render to the same name. |
 | `AuthorizationFailed` on role assignment | Deploy identity lacks *User Access Administrator* on the resource group. |

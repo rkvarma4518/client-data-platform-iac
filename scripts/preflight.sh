@@ -3,7 +3,8 @@
 # Find out which Azure resources ALREADY EXIST, so the Bicep deployment reuses them
 # instead of creating them (existing resources are not modified).
 #
-# For the common stack and every client it checks, in the resource group:
+# The common stack is checked in <resource-group>, each client in its own group (naming.json).
+# For every stack it checks:
 #   storage account, user-assigned identity, access connector,
 #   containers (inside an existing storage account), Blob Data Contributor role of the identity
 #
@@ -12,7 +13,7 @@
 #   { "clienta": { "storageAccount": true, "uami": true, "accessConnector": false,
 #                  "blobRole": true, "containers": ["log","bronze"] }, "common": {...} }
 # The deploy workflow puts this JSON in the EXISTING_RESOURCES env var, which
-# infra/main.bicepparam reads. Without it (e.g. a local deploy) everything is created.
+# scripts/build-params.sh reads. Without it (e.g. a local deploy) everything is created.
 #
 # Names come from `names.sh --tsv`, so they always match what Bicep deploys.
 
@@ -35,8 +36,14 @@ resource_exists() {
 
 result='{}'
 
-while IFS=$'\t' read -r stack sa uami ac containers; do
-  log "── $stack"
+DEPLOY_RG="$RG"
+# assigned first, so that a names.sh failure stops the script
+stacks="$(bash "$HERE/names.sh" --tsv)"
+
+while IFS=$'\t' read -r stack sa uami ac stack_rg containers; do
+  RG="$stack_rg"
+  [[ "$RG" == "-" ]] && RG="$DEPLOY_RG"
+  log "── $stack  (resource group: $RG)"
   sa_exists=false; uami_exists=false; ac_exists=false; role_exists=false
   existing_containers=''
 
@@ -52,7 +59,7 @@ while IFS=$'\t' read -r stack sa uami ac containers; do
     log "   containers        already present: ${existing_containers:-none}"
   else
     if [[ "$(az storage account check-name --name "$sa" --query nameAvailable -o tsv)" != "true" ]]; then
-      log "::error::Storage account name '$sa' is taken, but not in resource group '$RG' (storage names are global). Change the 'storageAccount' format in infra/naming.json."
+      log "::error::Storage account name '$sa' is taken, but not in resource group '$RG' (storage names are global). If it is yours in another group, move it there or delete it; otherwise change the 'storageAccount' format in infra/naming.json."
       exit 1
     fi
     log "   storage account   $sa : will be created"
@@ -89,6 +96,6 @@ while IFS=$'\t' read -r stack sa uami ac containers; do
     --arg containers "$existing_containers" \
     '. + {($stack): {storageAccount: $sa, uami: $uami, accessConnector: $ac, blobRole: $role,
                      containers: ($containers | split(" ") | map(select(length > 0)))}}' <<< "$result")"
-done < <(bash "$HERE/names.sh" --tsv)
+done <<< "$stacks"
 
 jq . <<< "$result"
